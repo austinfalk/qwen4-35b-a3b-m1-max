@@ -1,0 +1,19 @@
+# Local settings, and the state of the machine this checkout runs on
+config.env
+config.env.*
+!config.env.example
+NEXT.md
+
+# Never commit the API key or a token
+api-key*
+token
+*.pem
+*.key
+*.p12
+id_*
+
+.DS_Store
+__pycache__/
+
+# bench/ results, logs and the rebuilt corpus
+bench/out/

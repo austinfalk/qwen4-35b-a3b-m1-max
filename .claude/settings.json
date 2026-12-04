@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"$CLAUDE_PROJECT_DIR/NEXT.md\" && echo \"NEXT.md holds this machine's state, baseline and queue: read it before you start.\" || true"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "ask": [
+      "Bash(gh release create*)",
+      "Bash(gh -R * release create*)",
+      "Bash(gh --repo * release create*)",
+      "Bash(gh --repo=* release create*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh -R * pr merge*)",
+      "Bash(gh --repo * pr merge*)",
+      "Bash(gh --repo=* pr merge*)"
+    ]
+  }
+}
