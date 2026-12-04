@@ -40,9 +40,9 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
       - run: shellcheck --version
 
-      # shellcheck, the harness's pure tests, the patch against the pinned tag,
-      # the public scan and the rule lints. On a pull request, also the commit
-      # messages and the PR scope against its base.
+      # shellcheck, the harness's pure tests, the public scan and the rule
+      # lints. On a pull request, also the commit messages and the PR scope
+      # against its base.
       - run: sh scripts/check.sh ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
 
       # The PR's title and body are public too. Passed through the environment,

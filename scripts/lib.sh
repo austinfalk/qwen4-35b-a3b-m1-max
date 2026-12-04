@@ -42,6 +42,8 @@ HF_TOKEN_FILE=$LLM_HOME/.cache/huggingface/token
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
 MLX_SERVE_BUILD=${MLX_SERVE_TAG#v}-stock
 MLX_SERVE_BIN=$MLX_SERVE_HOME/$MLX_SERVE_BUILD/mlx-serve
+# The source tree bench/build.sh builds it in, this repo's own.
+MLX_SERVE_SRC=$MLX_SERVE_HOME/qwen4-src
 # The release as downloaded. Every pinned Hugging Face repo lands in
 # MODELS/OWNER/NAME, where mlx-serve finds it by name.
 MODELS=$LLM_HOME/.mlx-serve/models

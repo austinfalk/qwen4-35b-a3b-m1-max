@@ -12,9 +12,9 @@
 #     the others use start_job and stop_job, which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
 #     cannot boot production under a bench window
-# With BASE, the files changed since BASE:
+# With BASE, the files changed since BASE, once BASE has the harness:
 #   - a change to the harness does not ride with a change to what it measures
-#     (patches/, bench/configs/, the LaunchAgent template)
+#     (patches/, bench/configs/)
 #
 # POSIX sh, and it sources nothing, so it also runs on Linux.
 set -u
@@ -50,10 +50,13 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
 
-if [ $# -gt 0 ]; then
+# The change that adds the harness brings its first configs with it.
+scope=
+if [ $# -gt 0 ] && git cat-file -e "$1:bench/bench.py" 2>/dev/null; then
+	scope=', harness PR scope'
 	changed=$(git diff --name-only "$1"...HEAD) || exit 1
-	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench|mlxlm_collect)\.py|(window|build)\.sh)$')
-	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/|config/com\.llmserver\.mlx-serve\.plist$)')
+	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench)\.py|(window|build)\.sh)$')
+	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/)')
 	if [ -n "$harness" ] && [ -n "$measured" ]; then
 		fail "the harness ($(echo "$harness" | tr '\n' ' ')) changes with what it measures ($(echo "$measured" | tr '\n' ' ')): open them as two PRs"
 	fi
@@ -63,4 +66,4 @@ if [ -s "$out" ]; then
 	cat "$out"
 	exit 1
 fi
-printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "${1:+, harness PR scope}"
+printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "$scope"
