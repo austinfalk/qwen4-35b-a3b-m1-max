@@ -23,13 +23,17 @@ fetch_repo() {
 	repo=$1 rev=$2 manifest=$3
 	[ -f "$manifest" ] || die "no manifest $manifest"
 	grep -q "^# $repo at $rev:" "$manifest" || die "$manifest is not the manifest of $repo at $rev"
+	# Read once: every loop below works from this copy, so a manifest that
+	# changes or vanishes mid-run (a branch switch) cannot skip a check.
+	list=$(grep -v '^#' "$manifest")
+	[ -n "$list" ] || die "$manifest lists no files"
+	files=$(printf '%s\n' "$list" | wc -l | tr -d ' ')
 	dir=$MODELS/$repo
 	stamp=$dir/.verified-$rev
 	step "$repo at $(printf '%.8s' "$rev")"
-	files=$(grep -v -c '^#' "$manifest")
-	total=$(awk '!/^#/ {s += $2} END {printf "%.1f GB", s / 1e9}' "$manifest")
+	total=$(printf '%s\n' "$list" | awk '{s += $2} END {printf "%.1f GB", s / 1e9}')
 	all_there() {
-		grep -v '^#' "$manifest" | while read -r sum size f; do
+		printf '%s\n' "$list" | while read -r sum size f; do
 			[ "$(size_of "$dir/$f")" = "$size" ] || return 1
 		done
 	}
@@ -46,7 +50,7 @@ fetch_repo() {
 			curl -fsSL --retry 5 ${2:+-r "$2"} "$base/$1"
 		fi
 	}
-	grep -v '^#' "$manifest" | while read -r sum size f; do
+	printf '%s\n' "$list" | while read -r sum size f; do
 		dest=$dir/$f
 		mkdir -p "$(dirname "$dest")"
 		[ "$(size_of "$dest")" = "$size" ] && continue
@@ -85,10 +89,12 @@ fetch_repo() {
 		info "$f"
 	done
 	info "checking SHA-256 of every file"
-	grep -v '^#' "$manifest" | while read -r sum size f; do
+	checked=$(printf '%s\n' "$list" | while read -r sum size f; do
 		got=$(shasum -a 256 "$dir/$f" | awk '{print $1}')
 		[ "$got" = "$sum" ] || { rm -f "$dir/$f"; die "$f has SHA-256 $got, not the pinned $sum. Deleted it: run this script again"; }
-	done
+		echo "$f"
+	done | wc -l | tr -d ' ')
+	[ "$checked" = "$files" ] || die "checked $checked of $files files: run this script again"
 	touch "$stamp"
 	ok "$repo downloaded and checked"
 }
