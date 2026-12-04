@@ -6,7 +6,8 @@
 # In tracked shell scripts:
 #   - an Authorization header reaches curl only through curl_hdr, on stdin,
 #     so the key never shows on a command line
-#   - no echo or printf prints the key
+#   - no echo or printf prints the key, and the Hugging Face token is read
+#     only into a curl_hdr header
 #   - under scripts/, only lib.sh calls `launchctl bootout` or `bootstrap`:
 #     the others use start_job and stop_job, which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
@@ -37,6 +38,9 @@ code -E -e '(^|[^A-Za-z0-9_])(echo|printf)[^|]*(\$KEY([^A-Za-z0-9_]|$)|\$\{KEY\}
 # Only lib.sh's key() reads the key file; a redirect into it writes, not reads.
 code -E -e '(^|[^A-Za-z0-9_])(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?KEY_FILE' -- '*.sh' ':!scripts/lib.sh' \
 	| while IFS= read -r l; do fail "$l: reads the API key: use key() or curl_hdr from lib.sh"; done
+# The Hugging Face token is read only into a curl_hdr header.
+code -E -e '(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?HF_TOKEN_FILE' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
+	| while IFS= read -r l; do fail "$l: reads the Hugging Face token outside a curl_hdr header"; done
 
 code -E -e '(^|[;&|({!]|\$\(|(then|do|else|if|until|while)[[:space:]])[[:space:]]*(/bin/)?launchctl[[:space:]]+(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
 	| while IFS= read -r l; do fail "$l: use start_job or stop_job from lib.sh"; done
