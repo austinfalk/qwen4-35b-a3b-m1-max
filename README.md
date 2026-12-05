@@ -24,9 +24,7 @@ a source it checked before, and needs no GPU.
 | Source | Revision | Size | Manifest | Why |
 |---|---|---|---|---|
 | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | `849378c8` | 113.7 GB, 54 files | `model-source.sha256` | The release, BF16, n-gram table included |
-| [OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA) | `9ee1c4d4` | 138 MB | `adapter-openuncensored.sha256` | Uncensoring candidate, rank 2 |
-| [OpenUncensored/Qwen4-35B-A3B-Uncensored](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored), `edit.safetensors` only | `0b86787a` | 1.3 MB | `adapter-openuncensored-edit.sha256` | The same edit as directions and strengths |
-| [electroglyph/Qwen4-35B-A3B-uncensored-LoRA](https://huggingface.co/electroglyph/Qwen4-35B-A3B-uncensored-LoRA) | `068b2ae0` | 611 MB | `adapter-electroglyph.sha256` | Uncensoring candidate, full-rank deltas |
+| [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF), the LoRA, card and license only | `17a6bb31` | 107 MB | `adapter-atomicchat.sha256` | The uncensoring adapter, rank 1, merged at scale 1.8 |
 
 `scripts/pins.sh` holds the full revisions. To move a pin, change it there and
 write the source's manifest again:
@@ -39,6 +37,28 @@ A large file's checksum comes from the Hub's listing. A small file is fetched
 at the revision and hashed, so the manifest pins its content too. A Hugging
 Face read token in `~/.cache/huggingface/token` lifts the rate limit, and the
 scripts never print it.
+
+## Packs
+
+`sh scripts/convert.sh` converts the release into the 8-bit pack at
+`~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit`, and `sh scripts/convert.sh
+atomicchat` merges AtomicChat's adapter first into
+`~/.mlx-serve/models/local/Qwen4-35B-A3B-Uncensored-8bit`. Each skips a
+pack already converted from the same recipe (the release, the converter's
+pins and scripts, and the adapter's revision and scale); otherwise it takes
+the GPU lock, refuses while an mlx-serve runs or under 70 GB free, makes its
+environment from the pins once, and converts. About 61 GB each.
+
+Every weight is 8-bit affine in groups of 64 but the routers, as in
+upstream's [8-bit pack](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit);
+the vision tower stays BF16 and the MTP head ships in
+`model-mtp.safetensors`, quantized on the CPU as upstream's was.
+`python3 scripts/verify-pack.py upstream PACK` checks the original's layout
+and small files against upstream's pack, and the bytes of layers 0, 1, 3
+and 39, the first n-gram table, the MTP head, the embedding, the LM head and
+a slice of the vision tower (7.1 GB), plus `--sample-gb` more (2 by
+default). `verify-pack.py original PACK ORIGINAL` checks that the merge
+changed all 122 weights it edits and nothing else.
 
 ## Refusal test
 

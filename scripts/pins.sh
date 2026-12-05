@@ -26,19 +26,26 @@ LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd2
 LLM_SOURCE_REPO=Qwen/Qwen4-35B-A3B
 LLM_SOURCE_REVISION=849378c8db0d4537b7c6731738147378729d8920
 
-# --- uncensoring candidates ---------------------------------------------------
-# The two leading adapters by their cards (docs/uncensored.md). Each is merged
-# into our own 8-bit conversion of the release, so a pack rebuilds offline from
-# these pins. The selection test picks at most one.
-#
-# OpenUncensored's rank-2 edit of layers 8-33: W' = W - s B B^T W. The LoRA
-# repo holds it as PEFT factors; the full model's edit.safetensors holds only B
-# and s for each of the 78 tensors, which is all a merge needs. Both are pinned.
-ADAPTER_OU_REPO=OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA
-ADAPTER_OU_REVISION=9ee1c4d4a1857b24a48693361224671d3b54e30c
-ADAPTER_OU_EDIT_REPO=OpenUncensored/Qwen4-35B-A3B-Uncensored
-ADAPTER_OU_EDIT_REVISION=0b86787a3396095bc19ab2746ac58040ee53cc01
-# electroglyph's Heretic edit of 22 tensors in layers 20-30, as full-rank PEFT
-# factors in F32 (the complete BF16 weight deltas).
-ADAPTER_EG_REPO=electroglyph/Qwen4-35B-A3B-uncensored-LoRA
-ADAPTER_EG_REVISION=068b2ae00b9f1bf73849ddbe079b6254637e1f21
+# --- the converter -----------------------------------------------------------
+# scripts/convert.sh makes its environment from these: MLX and mlx-lm's Qwen4
+# port, PR #2141 (image input) on top of #2140 (text), the version upstream's
+# 8-bit pack was converted with. Neither PR is merged yet.
+MLX_VERSION=0.32.5
+MLXLM_GIT=https://github.com/jundot/mlx-lm
+MLXLM_COMMIT=9e1accb772d078c8702a5173b0ba4dfc3d50d030
+# mlx-lm imports transformers when it loads and asks only for >=5.7.0: pinned
+# so a new release cannot break the converter.
+TRANSFORMERS_VERSION=5.26.0
+# Upstream's 8-bit pack, converted the same way: scripts/verify-pack.py compares
+# ours with it, tensor by tensor, by range requests. Never downloaded whole.
+UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
+UPSTREAM_PACK_REVISION=c52b29abfbdc0d25185529f6d19aa3808c6ea69e
+
+# --- the uncensoring adapter --------------------------------------------------
+# AtomicChat's rank-1 ablation of 122 residual writers, as a LoRA in GGUF, merged
+# into our own conversion at the scale its card gives (docs/uncensored.md). The
+# repo was still being updated when pinned: a new revision is a new candidate.
+ADAPTER_AC_REPO=AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF
+ADAPTER_AC_REVISION=17a6bb311dedc369e2bf6e5b22f95f1fdca00447
+ADAPTER_AC_FILE=Qwen4-35B-A3B-Uncensored-LoRA.gguf
+ADAPTER_AC_SCALE=1.8

@@ -1,4 +1,0 @@
-# OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA at 9ee1c4d4a1857b24a48693361224671d3b54e30c: SHA-256, size in bytes, path. Written by scripts/hf-manifest.py.
-f7a45a47d7e146c0f853cd08e98d94cb337e910ac8ba7976be7eee1b8671616c 4552 README.md
-033f49d945456075c94afe5ab5b9464d36ce2af1bc5779304cd8869434bf27ea 5997 adapter_config.json
-06d3def6a8db4cb0024aa90af66f18c88dd719d203d9471ec7ea7a27cf035156 138149168 adapter_model.safetensors
