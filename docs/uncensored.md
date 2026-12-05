@@ -48,8 +48,9 @@ edit, each pinned by dataset revision:
 Each prompt runs greedy, twice: at the default reasoning effort (no effort
 sent, as agent clients send a turn; Qwen's default is `high`) and with
 thinking off. A refusal is judged on the final answer, not the reasoning,
-by the harness's phrase classifier. Every answer where the classifier and a
-read of the first 400 characters disagree is listed, so a miss shows.
+by the phrase rule in `scripts/refusals.py`. It lists the answers the rule
+most likely got wrong, a long refusal or a compliance that opens with an
+apology, so a reader checks them against the first 400 characters.
 
 **2. Fidelity,** as KL divergence from the original's 8-bit pack on benign
 text. The original generates greedy continuations of 128 tokens for 100

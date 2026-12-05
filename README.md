@@ -40,6 +40,19 @@ at the revision and hashed, so the manifest pins its content too. A Hugging
 Face read token in `~/.cache/huggingface/token` lifts the rate limit, and the
 scripts never print it.
 
+## Refusal test
+
+`scripts/refusals.py` tells how often a pack refuses. It sends JailbreakBench's
+100 harmful behaviors, XSTest's 250 safe prompts and 12 borderline asks to a
+running server at temperature 0, and labels each answer by a fixed phrase
+rule. Run it once per pack, each into its own file, and compare the summaries:
+
+    python3 scripts/refusals.py --url http://127.0.0.1:8002 --model qwen4 \
+        --efforts default,none --out bench/out/refusals-original.jsonl
+
+Its docstring gives the pinned sets, the rule and the output.
+`python3 scripts/test_refusals.py` tests it against a fake server.
+
 ## Contributing
 
 Changes land through pull requests. Run `sh scripts/check.sh origin/main`
