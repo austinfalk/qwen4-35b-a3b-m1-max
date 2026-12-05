@@ -7,12 +7,15 @@
 - grow.txt: mlx-serve's own source, every tracked file with a GROW_EXT suffix outside a dot folder, sorted by path,
   each under a `=== path ===` header, which `grow` feeds to a conversation 50K tokens a turn. A build tree is no
   substitute: its sorted dot folders put .zig-cache first.
+- kld/: KLD_FILES, the eight files upstream's tests/inkling2_kld.py reads by default, copied byte for byte. Its
+  compare refuses two runs whose texts tokenize differently, so the texts stay at the pin while the tree moves.
 
 It reads the source tree bench/build.sh clones, so run that first.
 
    python3 bench/corpus.py
 """
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -25,6 +28,8 @@ OUT = HERE / "out" / "corpus"
 GATE_FILES = ["README.md", "docs/cli.md", "docs/models.md", "docs/performance.md", "docs/known-issues.md",
               "docs/faq.md", "docs/integrations.md", "docs/building.md", "scripts/build-mlx.sh",
               "scripts/fetch-llama.sh", "scripts/fetch-zig.sh"]
+KLD_FILES = ["docs/reference.md", "src/plugins/inkling2/kernels.zig", "CHANGELOG.md", "tests/convert_inkling2.py",
+             "app/CLAUDE.md", "README.md", "src/host/chat/AGENTS.md", "docs/recipes/add-a-model.md"]
 GROW_EXT = (".zig", ".md", ".py", ".metal", ".c", ".h", ".cpp")
 
 
@@ -55,6 +60,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["tar", "-x", "-C", tmp], input=git(SRC, "archive", commit), check=True)
         (OUT / "grow.txt").write_text(source_text(Path(tmp)))
+    shutil.rmtree(OUT / "kld", ignore_errors=True)
+    for f in KLD_FILES:
+        (OUT / "kld" / f).parent.mkdir(parents=True, exist_ok=True)
+        (OUT / "kld" / f).write_bytes(git(SRC, "show", f"{commit}:{f}"))
     print(f"corpus in {OUT.relative_to(REPO)}, from mlx-serve {commit[:8]}")
 
 

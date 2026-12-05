@@ -5,7 +5,8 @@ standard library only.
 
   python3 bench/test_bench.py
 """
-import contextlib, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest, warnings
+import contextlib, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
+import urllib.request, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -219,6 +220,8 @@ class Steps(unittest.TestCase):
         self.assertEqual(b.parse_step("configs/control.json"), ("run", "configs/control.json", []))
         self.assertEqual(b.parse_step("gates:c.json"), ("gates", "c.json", []))
         self.assertEqual(b.parse_step("grow:c.json:720k:restart"), ("grow", "c.json", ["720k", "restart"]))
+        self.assertEqual(b.parse_step("probe"), ("probe", None, []))
+        self.assertEqual(b.parse_step("kvmem:c.json"), ("kvmem", "c.json", []))
         self.assertEqual(b.parse_target("720k"), 720000)
         self.assertIsNone(b.parse_target("big"))
 
@@ -244,8 +247,8 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok("gates:typo.json"))
 
     def test_check_command(self):
-        """`bench.py check` prints the resolved steps, or fails with every problem and prints none. KLD steps are
-        gone: `kld:` and `kldref` are no steps."""
+        """`bench.py check` prints the resolved steps, or fails with every problem and prints none. `probe` takes no
+        config; `kldref`, the sibling repo's in-process reference, is no step here."""
         run = lambda *a: bench_check("--from", str(self.d), *a)
         good = (self.d / "good.json").resolve()
         code, out, err = run("good.json", "gates:good.json")
@@ -258,13 +261,20 @@ class Steps(unittest.TestCase):
         self.assertNotIn("warning", err)
         code, out, err = run("warm:good.json", "good.json")
         self.assertEqual(out.splitlines(), [f"warm:{good}", f"run:{good}"])
-        code, out, err = run("good.json", "typo.json", "missing.json", "kld:good.json", "kldref")
+        saved, b.MLX_PY = b.MLX_PY, Path(sys.executable)
+        try:
+            code, out, err = run("probe", "kvmem:good.json")
+        finally:
+            b.MLX_PY = saved
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines(), ["probe", f"kvmem:{good}"])
+        code, out, err = run("good.json", "typo.json", "missing.json", "kldref", "probe:good.json")
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("unknown key 'sett'", err)
         self.assertIn("no config missing.json", err)
-        self.assertIn("no config kld:good.json", err)
         self.assertIn("no config kldref", err)
+        self.assertIn("no config probe:good.json", err)
 
     def test_check_starts_the_tokenizer(self):
         """check fails before anything stops when the pack's tokenizer cannot count: the environment is missing,
@@ -278,10 +288,43 @@ class Steps(unittest.TestCase):
         self.assertIn("could not count", b.tok_problem(self.d))
 
     def test_check_needs_the_corpus(self):
+        """A step that serves needs the corpus; probe, which serves no config, needs neither it nor a tokenizer."""
         (self.d / "corpus" / "grow.txt").unlink()
         code, _, err = bench_check("--from", str(self.d), "gates:good.json")
         self.assertEqual(code, 1)
         self.assertIn(f"no corpus {self.d / 'corpus' / 'grow.txt'}", err)
+        saved, b.MLX_PY, b.Tok = b.MLX_PY, Path(sys.executable), None
+        try:
+            self.assertEqual(bench_check("--from", str(self.d), "probe"), (0, "probe\n", ""))
+        finally:
+            b.MLX_PY = saved
+
+    def test_step_runs_the_new_steps(self):
+        """step() sends kld, kvmem and probe to their functions, a config's loaded; `bench.py probe` goes through
+        step(), and kldcompare wants two names."""
+        ran, names = [], ("kld", "kvmem", "probe", "KLD_PY", "OUT", "MLX_PY")
+        saved = {k: getattr(b, k) for k in names}
+        b.kld, b.kvmem = (lambda c: ran.append(("kld", c["name"]))), (lambda c: ran.append(("kvmem", c["name"])))
+        b.probe, b.MLX_PY, b.KLD_PY = (lambda: ran.append(("probe",))), Path(sys.executable), Path(__file__)
+        for f in corpus.KLD_FILES:
+            (self.d / "corpus" / "kld" / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.d / "corpus" / "kld" / f).write_text("x")
+        good = self.d / "good.json"
+        try:
+            for st in (f"kld:{good}", f"kvmem:{good}", "probe"):
+                b.step(st)
+        finally:
+            for k, v in saved.items():
+                setattr(b, k, v)
+        self.assertEqual(ran, [("kld", "good"), ("kvmem", "good"), ("probe",)])
+        r = subprocess.run([sys.executable, str(HERE / "bench.py"), "probe"], capture_output=True, text=True,
+                           env=dict(os.environ, BENCH_MLX_PY="/nonexistent/python"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no MLX python /nonexistent/python", r.stderr)
+        r = subprocess.run([sys.executable, str(HERE / "bench.py"), "kldcompare", "control"], capture_output=True,
+                           text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("usage: bench.py kldcompare REF NAME", r.stderr)
 
     def test_check_needs_the_edit_commit(self):
         """A run with the edit workload needs its files at EDIT_COMMIT; a run without it does not."""
@@ -295,6 +338,35 @@ class Steps(unittest.TestCase):
             self.assertEqual(bench_check("--from", str(self.d), "good.json")[0], 0)
         finally:
             b.EDIT_COMMIT = saved
+
+    def test_new_steps_check(self):
+        """kld fails by name without upstream's collector or the frozen corpus, probe without an MLX python, and
+        neither kld nor kvmem takes an argument."""
+        saved = {k: getattr(b, k) for k in ("KLD_PY", "OUT", "MLX_PY")}
+        b.KLD_PY, b.OUT, b.MLX_PY = self.d / "src" / "tests" / "inkling2_kld.py", self.d / "out", self.d / "nopython"
+        try:
+            errs = b.check_step("kld:good.json", [self.d])[1]
+            self.assertEqual(len(errs), 1 + len(corpus.KLD_FILES))
+            self.assertIn(f"no {b.KLD_PY}: sh bench/build.sh", errs[0])
+            self.assertIn(f"no corpus {b.OUT / 'corpus' / 'kld' / corpus.KLD_FILES[0]}: run python3 bench/corpus.py",
+                          errs[1])
+            b.KLD_PY.parent.mkdir(parents=True); b.KLD_PY.write_text("")
+            for f in corpus.KLD_FILES[1:]:
+                (b.OUT / "corpus" / "kld" / f).parent.mkdir(parents=True, exist_ok=True)
+                (b.OUT / "corpus" / "kld" / f).write_text("x")
+            self.assertEqual(b.check_step("kld:good.json", [self.d])[1],
+                             [f"no corpus {b.OUT / 'corpus' / 'kld' / corpus.KLD_FILES[0]}: run python3 bench/corpus.py"])
+            (b.OUT / "corpus" / "kld" / corpus.KLD_FILES[0]).write_text("x")
+            self.assertEqual(b.check_step("kld:good.json", [self.d]), (f"kld:{(self.d / 'good.json').resolve()}", []))
+            self.assertIn("takes no arguments", b.check_step("kld:good.json:x", [self.d])[1][0])
+            self.assertEqual(b.check_step("kvmem:good.json", [self.d])[1], [])
+            self.assertIn("takes no arguments", b.check_step("kvmem:good.json:1", [self.d])[1][0])
+            self.assertIn("set BENCH_MLX_PY", b.check_step("probe", [self.d])[1][0])
+            b.MLX_PY = Path(sys.executable)
+            self.assertEqual(b.check_step("probe", [self.d]), ("probe", []))
+        finally:
+            for k, v in saved.items():
+                setattr(b, k, v)
 
     def test_drafting_off_is_a_change(self):
         """Measuring without MTP changes the base, so it should name its targets too."""
@@ -316,12 +388,17 @@ class Steps(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The base binary, the corpus's source tree and the lock are the paths lib.sh's scripts use."""
-        v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "GPU_LOCK")
+        """The base binary, the corpus's source tree, the lock and probe's default python (scripts/convert.sh's venv)
+        are the paths lib.sh's scripts use."""
+        v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "GPU_LOCK")
         base = json.loads((HERE / "configs" / "base.json").read_text())
         self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(base["bin"]))
         self.assertEqual(v["MLX_SERVE_SRC"], str(corpus.SRC))
+        self.assertEqual(v["MLX_SERVE_SRC"], str(b.KLD_PY.parents[1]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
+        self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())
+        if "BENCH_MLX_PY" not in os.environ:
+            self.assertEqual(f"{v['MLX_SERVE_HOME']}/venv-qwen4-convert/bin/python", str(b.MLX_PY))
 
 
 class FakeTok:
@@ -444,6 +521,40 @@ class Prompts(unittest.TestCase):
     def test_corpus_reads_the_pin(self):
         self.assertEqual(corpus.pinned_commit(), sh_vars("scripts/pins.sh", "MLX_SERVE_COMMIT")["MLX_SERVE_COMMIT"])
 
+    def test_kld_corpus(self):
+        """kld/ holds each KLD file as committed at the pin, byte for byte, and nothing older; the long part reads
+        two of them."""
+        self.assertLessEqual(set(b.KLD_LONG[2:]), set(corpus.KLD_FILES))
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            src = t / "src"
+            # A KLD file's bytes need not be text; gate.txt's must, and README.md is in both.
+            content = lambda f: f"{f}\n".encode() + (b"" if f in corpus.GATE_FILES else b"\xff\r\n")
+            for f in corpus.GATE_FILES + corpus.KLD_FILES:
+                (src / f).parent.mkdir(parents=True, exist_ok=True)
+                (src / f).write_bytes(content(f))
+            git = lambda *a: subprocess.run(["git", "-C", str(src), *a], check=True, capture_output=True, text=True).stdout
+            git("init", "-q")
+            git("add", "-A")
+            git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "pin")
+            pin = git("rev-parse", "HEAD").strip()
+            (src / corpus.KLD_FILES[0]).write_text("edited after the pin")
+            (t / "out" / "corpus" / "kld").mkdir(parents=True)
+            (t / "out" / "corpus" / "kld" / "stale.md").write_text("old")
+            saved = {k: getattr(corpus, k) for k in ("SRC", "OUT", "REPO", "pinned_commit")}
+            corpus.SRC, corpus.OUT, corpus.REPO, corpus.pinned_commit = src, t / "out" / "corpus", t, lambda: pin
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    corpus.main()
+            finally:
+                for k, v in saved.items():
+                    setattr(corpus, k, v)
+            kld = t / "out" / "corpus" / "kld"
+            got = sorted(str(p.relative_to(kld)) for p in kld.rglob("*") if p.is_file())
+            self.assertEqual(got, sorted(corpus.KLD_FILES))
+            for f in corpus.KLD_FILES:
+                self.assertEqual((kld / f).read_bytes(), content(f))
+
     def test_tokenizer_where_mlx_serve_reads_it(self):
         """The pack's own tokenizer.json, else tokenizer-compat/'s, as in Qwen's release."""
         with tempfile.TemporaryDirectory() as t:
@@ -453,6 +564,288 @@ class Prompts(unittest.TestCase):
             self.assertEqual(b.tokenizer_json(t), t / "tokenizer-compat" / "tokenizer.json")
             (t / "tokenizer.json").write_text("{}")
             self.assertEqual(b.tokenizer_json(t), t / "tokenizer.json")
+
+
+# A stand-in for upstream's tests/inkling2_kld.py. collect builds its request as upstream's does and writes what it
+# was given; compare logs its files beside them and fails on a pack named `bad`.
+FAKE_KLD = r"""
+import json, sys, urllib.request
+from pathlib import Path
+if sys.argv[1] == "compare":
+    with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
+        f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
+    sys.exit(Path(sys.argv[3]).name.startswith("bad."))
+req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
+out = sys.argv[sys.argv.index("--out") + 1]
+if "--chars" in sys.argv and Path(out).name.startswith("bad."):
+    raise SystemExit("collect failed")
+Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
+"""
+
+
+class Kld(unittest.TestCase):
+    """The kld step's collector and kldcompare, against a stand-in for upstream's script: no server."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        (self.d / "inkling2_kld.py").write_text(FAKE_KLD)
+        (self.d / "kld").mkdir()
+        self.saved = {k: getattr(b, k) for k in ("KLD_PY", "OUT", "key")}
+        b.KLD_PY, b.OUT, b.key = self.d / "inkling2_kld.py", self.d, lambda: "sekret-key"
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(b, k, v)
+        self.tmp.cleanup()
+
+    def test_collect_adds_the_key(self):
+        """The one request carries the key as a bearer header, which nothing prints, and the collector reads the
+        frozen corpus from the server under test."""
+        orig = urllib.request.Request
+        out = self.d / "kld" / "x.long.json"
+        with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()) as err:
+            b.kld_collect(out, b.KLD_LONG)
+        got = json.loads(out.read_text())
+        self.assertEqual(got["headers"], {"Content-type": "application/json", "Authorization": "Bearer sekret-key"})
+        self.assertEqual(got["argv"], ["collect", "--url", b.BASE, "--root", str(self.d / "corpus" / "kld"),
+                                       "--out", str(out), *b.KLD_LONG])
+        self.assertNotIn("sekret", printed.getvalue() + err.getvalue())
+        self.assertIs(urllib.request.Request, orig)
+
+    def test_kld_step(self):
+        """kld serves the config, collects the short part then the long one into NAME's pair, and stops the server
+        even when a part fails. A run first removes NAME's old pair, so no part of an older run is left to compare;
+        the key's wrapper is undone after a failure too."""
+        calls = []
+        saved = {k: getattr(b, k) for k in ("serve", "stop")}
+        b.serve, b.stop = (lambda cfg: calls.append("serve")), (lambda: calls.append("stop"))
+        orig = urllib.request.Request
+        try:
+            (self.d / "kld" / "x.long.json").write_text("old")
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.kld({"name": "x"})
+            self.assertEqual(calls, ["serve", "stop"])
+            self.assertEqual(json.loads((self.d / "kld" / "x.short.json").read_text())["argv"][-2:],
+                             ["--out", str(self.d / "kld" / "x.short.json")])
+            self.assertEqual(json.loads((self.d / "kld" / "x.long.json").read_text())["argv"][-4:], b.KLD_LONG)
+            calls.clear()
+            (self.d / "kld" / "bad.long.json").write_text("old")
+            with self.assertRaises(SystemExit) as e:
+                b.kld({"name": "bad"})
+            self.assertEqual((str(e.exception), calls), ("collect failed", ["serve", "stop"]))
+            self.assertTrue((self.d / "kld" / "bad.short.json").exists())
+            self.assertFalse((self.d / "kld" / "bad.long.json").exists())
+            self.assertIs(urllib.request.Request, orig)
+        finally:
+            for k, v in saved.items():
+                setattr(b, k, v)
+
+    @unittest.skipUnless(b.KLD_PY.is_file(), "no upstream source tree: sh bench/build.sh clones it")
+    def test_corpus_is_upstreams(self):
+        """The frozen corpus is the collector's own default list, so a short run reads what upstream's does."""
+        import ast
+        tree = ast.parse(self.saved["KLD_PY"].read_text())
+        lists = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                 and any(getattr(t, "id", None) == "CORPUS" for t in n.targets)]
+        self.assertEqual(lists, [corpus.KLD_FILES])
+
+    def test_compare_both_parts(self):
+        """kldcompare scores NAME against REF, short then long; a missing run or a failed compare exits by name."""
+        for n in ("control", "cand", "bad"):
+            for part in ("short", "long"):
+                (self.d / "kld" / f"{n}.{part}.json").write_text("{}")
+        with contextlib.redirect_stdout(io.StringIO()):
+            b.kld_compare("control", "cand")
+        self.assertEqual((self.d / "kld" / "compared.log").read_text().splitlines(),
+                         ["control.short.json cand.short.json", "control.long.json cand.long.json"])
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "missing")
+        self.assertIn("missing.short.json", str(e.exception))
+        self.assertIn("run kld:CONFIG for control and for missing", str(e.exception))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "bad")
+        self.assertIn("compare failed: bad against control, short", str(e.exception))
+        b.KLD_PY = self.d / "gone.py"
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "cand")
+        self.assertIn("bench/build.sh", str(e.exception))
+
+
+class KvMem(unittest.TestCase):
+    """kvmem's readings, cut and arithmetic, and the step against stand-ins for the server and ioreg."""
+    def setUp(self):
+        self.saved = {k: getattr(b, k) for k in ("time", "TOK", "SETTLE_SPAN", "SETTLE_MAX_S")}
+        b.time, b.TOK = Clock, FakeTok()
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(b, k, v)
+
+    def test_settled(self):
+        """The median of the first five reads in a row within the span; a missing read is skipped; reads that never
+        hold give the last five's median, marked unsettled."""
+        b.SETTLE_SPAN = 32
+        reads = iter([100, 600, 1000, None, 1010, 1005, 1000, 1020, 2000])
+        self.assertEqual(b.settled(lambda: next(reads))[:2], (1005, True))
+        b.SETTLE_MAX_S = 0.2
+        flip = iter([0, 1000] * 100)
+        v, ok, _ = b.settled(lambda: next(flip))
+        self.assertFalse(ok)
+        self.assertIn(v, (0, 1000))
+
+    def test_cut_to_tokens(self):
+        for text in ("ab " * 200000, "abcdefgh " * 100000):
+            with self.subTest(chars_a_token=len(text.split(" ")[0]) + 1):
+                n = b.TOK.count(b.cut_to_tokens(text, 64000))
+                self.assertLessEqual(abs(n - 64000), 640)
+        with self.assertRaises(SystemExit):
+            b.cut_to_tokens("ab " * 1000, 64000)
+
+    @staticmethod
+    def point(n, gpu, kv=None, active=None, cached=None, ok=True):
+        props = {k: v for k, v in (("kv_cache_bytes", kv), ("active_bytes", active)) if v is not None}
+        return {"prompt_tokens": n, "cached": cached, "gpu_in_use": gpu, "settled": ok, "props": props}
+
+    def test_rates(self):
+        """Bytes a token from 64K to 128K, from idle to 64K, and from 64K to 128K in MLX's active memory and the
+        server's KV count; None without a reading."""
+        p = self.point
+        rates = b.kv_rates([p(0, 40_000_000_000), p(64_000, 41_400_000_000, 1_350_000_000, 30_000_000_000),
+                            p(128_000, 42_750_000_000, 2_700_000_000, 31_280_000_000)])
+        self.assertEqual(rates, {"bytes_per_token": 21094, "bytes_per_token_from_idle": 21875,
+                                 "active_bytes_per_token": 20000, "server_kv_bytes_per_token": 21094})
+        self.assertEqual(b.kv_rates([p(0, 1), p(10, 2), p(None, 3)])["bytes_per_token"], None)
+        self.assertEqual(b.kv_rates([p(0, 1), p(None, 2), p(20, 3)])["bytes_per_token"], None)
+        self.assertIsNone(b.kv_rates([p(0, 1), p(10, 2), p(20, 3)])["server_kv_bytes_per_token"])
+
+    def test_doubts(self):
+        """A clean run has none. A missing or unsettled reading, a follow-up that re-read the first prompt, in-use
+        memory that grew apart from the server's KV count, and a KV count holding two copies each say so."""
+        p = self.point
+        doubts = lambda pts: b.kv_doubts(pts, b.kv_rates(pts))
+        idle = p(0, 40_000_000_000)
+        first = p(64_000, 41_280_000_000, 1_280_000_000)
+        self.assertEqual(doubts([idle, first, p(128_000, 42_560_000_000, 2_560_000_000, cached=64_000)]), [])
+        got = doubts([p(0, None), first, p(128_000, 42_560_000_000, 2_560_000_000, cached=64_000, ok=False)])
+        self.assertEqual(got, ["no in-use memory from ioreg at 0 tokens",
+                               f"in-use memory at 128000 tokens did not settle in {b.SETTLE_MAX_S} s"])
+        got = doubts([idle, first, p(128_000, 43_840_000_000, 2_560_000_000, cached=0)])
+        self.assertEqual(got, ["the follow-up reused 0 of the first 64000 tokens, so the first prompt's KV may be "
+                               "held twice", "in-use memory grew 40000 B a token, the server's KV count 20000"])
+        two = doubts([idle, first, p(128_000, 43_840_000_000, 3_840_000_000, cached=64_000)])
+        self.assertEqual(len(two), 1)
+        self.assertTrue(two[0].startswith("the server's KV count grew 40000 B a token but holds 30000 a token at "
+                                          "128000: it counts more than one copy"), two)
+        self.assertIn("no prompt token count from the server for request 1",
+                      doubts([idle, p(None, 41_280_000_000, 1_280_000_000), p(128_000, 1, 2, cached=64_000)]))
+        self.assertEqual(doubts([idle, p(64_000, 1), p(128_000, 2, cached=64_000)]),
+                         ["no KV count from the server's /props"])
+
+    def test_props(self):
+        """/props with the key: its memory and its KV quant, or nothing when the server does not answer."""
+        seen = []
+
+        def urlopen(req, timeout):
+            seen.append(dict(req.header_items()))
+            return io.BytesIO(json.dumps({"memory": {"active_bytes": 5, "kv_cache_bytes": 3},
+                                          "settings": {"kv_quant": "8"}}).encode())
+        saved = {k: getattr(b, k) for k in ("key",)}
+        orig, b.key, urllib.request.urlopen = urllib.request.urlopen, (lambda: "sekret-key"), urlopen
+        try:
+            self.assertEqual(b.props(), {"active_bytes": 5, "kv_cache_bytes": 3, "kv_quant": "8"})
+            self.assertEqual(seen, [{"Authorization": "Bearer sekret-key"}])
+            urllib.request.urlopen = lambda req, timeout: (_ for _ in ()).throw(ConnectionRefusedError())
+            self.assertEqual(b.props(), {})
+        finally:
+            urllib.request.urlopen, b.key = orig, saved["key"]
+
+    def kvmem(self, fail_second=False):
+        """kvmem() against a server stand-in whose memory grows 20,000 bytes a token of context, the follow-up
+        reusing the first prompt: what it sent, the order of its cuts and reads, its stops, and its row. self.written
+        says whether it wrote one."""
+        sent, held, events = [], {"tokens": 0, "prev": 0}, []
+        self.events = events
+
+        @contextlib.contextmanager
+        def request(body, timeout):
+            sent.append(body)
+            if fail_second and len(sent) == 2:
+                raise ConnectionResetError("server gone")
+            n = sum(FakeTok().count(m["content"]) for m in body["messages"])
+            held.update(tokens=n, prev=n, cached=held["prev"])
+            usage = {"prompt_tokens": n, "prompt_tokens_details": {"cached_tokens": held["cached"]}}
+            yield iter([b'data: {"choices": [{"delta": {"content": "OK"}}]}',
+                        b'data: {"choices": [{"delta": {}, "finish_reason": "length"}], "usage": ' +
+                        json.dumps(usage).encode() + b"}", b"data: [DONE]"])
+        cut = b.cut_to_tokens
+        stand_ins = {"serve": lambda cfg: events.append("serve"), "stop": lambda: events.append("stop"),
+                     "request": request, "props": lambda: {"kv_cache_bytes": 20_000 * held["tokens"]},
+                     "corpus": lambda name="gate.txt": "word " * 400000,
+                     "cut_to_tokens": lambda text, n: events.append("cut") or cut(text, n),
+                     "gpu_in_use": lambda: events.append("read") or 40_000_000_000 + 20_000 * held["tokens"],
+                     "provenance": lambda cfg: {"pack": "p"}}
+        saved = {k: getattr(b, k) for k in (*stand_ins, "OUT")}
+        with tempfile.TemporaryDirectory() as t:
+            for k, v in {**stand_ins, "OUT": Path(t)}.items():
+                setattr(b, k, v)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    b.kvmem({"name": "fake", "argv": [sys.executable, "--model", t], "env_all": {}})
+                row = rows((Path(t) / "kvmem-fake.jsonl").read_text())[-1]
+            finally:
+                for k, v in saved.items():
+                    setattr(b, k, v)
+                self.written = (Path(t) / "kvmem-fake.jsonl").exists()
+        return sent, events, row
+
+    def test_kvmem_step(self):
+        """One session: a cold unique prompt of ~64K tokens, then a follow-up that grows it to ~128K, each with one
+        token out and thinking off, both cut before the first read; memory that grows 20,000 bytes a token of
+        context reads as 20,000, with nothing to doubt."""
+        sent, events, row = self.kvmem()
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(sent[1]["messages"][0] == sent[0]["messages"][0])  # ~200K characters: no diff on failure
+        self.assertTrue(sent[0]["messages"][0]["content"].startswith("Session "))
+        self.assertEqual({(s["max_tokens"], s["reasoning_effort"], s["temperature"]) for s in sent}, {(1, "none", 0)})
+        self.assertEqual(events[:3], ["serve", "cut", "cut"])
+        self.assertNotIn("cut", events[3:])
+        self.assertEqual(events[-1], "stop")
+        tokens = [pt["prompt_tokens"] for pt in row["points"]]
+        self.assertTrue(63_000 < tokens[1] < 65_500 and 127_000 < tokens[2] < 130_000, tokens)
+        self.assertEqual((row["bytes_per_token"], row["bytes_per_token_from_idle"], row["server_kv_bytes_per_token"]),
+                         (20_000, 20_000, 20_000))
+        self.assertTrue(all(pt["settled"] for pt in row["points"]))
+        self.assertEqual((row["doubts"], row["theory"], row["note"], row["prov"]),
+                         ([], {"bf16": 21120, "kv8": 11520}, b.KVMEM_NOTE, {"pack": "p"}))
+
+    def test_kvmem_stops_on_failure(self):
+        """A request that fails stops the server and writes no row."""
+        with self.assertRaises(ConnectionResetError):
+            self.kvmem(fail_second=True)
+        self.assertEqual(self.events[-1], "stop")
+        self.assertFalse(self.written)
+
+
+class Probe(unittest.TestCase):
+    def test_timed_rotates_and_skips_the_warm_rounds(self):
+        """Each round runs every arm once, starting one later each round; warm rounds are not timed."""
+        import probe
+        clock, order = [0.0], []
+        steps = {"a": iter([0.001, 5, 3, 4]), "b": iter([0.001, 2, 6, 1]), "c": iter([0.001, 7, 7, 7])}
+
+        def arm(name):
+            def run():
+                order.append(name)
+                clock[0] += next(steps[name])
+            return run
+        saved = probe.time
+        probe.time = type("T", (), {"perf_counter": staticmethod(lambda: clock[0])})
+        try:
+            times = probe.timed({n: arm(n) for n in "abc"}, rounds=3, warm=1)
+        finally:
+            probe.time = saved
+        self.assertEqual("".join(order), "abc" "bca" "cab" "abc")
+        self.assertEqual(times, {"a": [5, 3, 4], "b": [2, 6, 1], "c": [7, 7, 7]})
 
 
 # A stand-in for mlx-serve: it prints a boot log, answers /health, and streams one canned reply whose shape the
@@ -612,6 +1005,103 @@ class Lock(unittest.TestCase):
         self.assertFalse(b.PIDFILE.exists())
 
 
+    def run_probe(self, others=(), ac=True):
+        """probe() with stand-ins for its two commands, the probe and git, and for the running servers and the power:
+        each run's argv and whether the lock was held (also in self.seen), and the row it wrote."""
+        self.seen = seen = []
+
+        class Sub:
+            PIPE = subprocess.PIPE
+
+            @staticmethod
+            def run(cmd, **kw):
+                seen.append((cmd, b.LOCK.is_dir()))
+                row = {"device": "gpu", "matmul_tflops": {"4096": 9.1}, "read_gbps": {"2": 361.0},
+                       "read_gbps_median": {"2": 358.0}}
+                return type("R", (), {"stdout": json.dumps(row) + "\n" if "probe.py" in cmd[-1] else "0123456789abcdef\n"})
+        saved = {k: getattr(b, k) for k in ("subprocess", "env_state", "quiet", "other_servers")}
+        b.subprocess, b.env_state, b.quiet = Sub, (lambda: {"ac": ac}), (lambda: None)
+        b.other_servers = lambda: list(others)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.probe()
+        finally:
+            for k, v in saved.items():
+                setattr(b, k, v)
+        return seen, rows((self.d / "probe.jsonl").read_text())[-1]
+
+    def test_probe_takes_lock(self):
+        """Outside a window the probe holds the lock while MLX runs, frees it after, and refuses another job's."""
+        seen, row = self.run_probe()
+        self.assertEqual(seen[0], ([str(b.MLX_PY), "-I", str(HERE / "probe.py")], True))
+        self.assertFalse(b.LOCK.exists())
+        self.assertEqual((row["matmul_tflops"], row["read_gbps"], row["harness"]), ({"4096": 9.1}, {"2": 361.0},
+                                                                                     "0123456789ab"))
+        b.LOCK.mkdir()
+        with self.assertRaises(SystemExit) as e:
+            self.run_probe()
+        self.assertIn("holds", str(e.exception))
+        self.assertTrue(b.LOCK.is_dir())
+
+    def test_probe_refuses(self):
+        """On battery, or outside a window beside a running mlx-serve, the probe runs nothing and takes no lock."""
+        for kw, why in (({"ac": False}, "on battery"), ({"others": ["4242"]}, "mlx-serve runs as pid 4242")):
+            with self.subTest(**kw), self.assertRaises(SystemExit) as e:
+                self.run_probe(**kw)
+            self.assertIn(why, str(e.exception))
+            self.assertFalse(b.LOCK.exists())
+            self.assertEqual(self.seen, [])
+
+    def test_probe_frees_its_own_stale_lock(self):
+        """A lock this checkout left behind, its holder gone, is freed and taken anew, as serve() does; another
+        checkout's stays and refuses the probe."""
+        b.LOCK.mkdir()
+        (b.LOCK / "bench.py").write_text(f"{b.PIDFILE}\n999999\n")
+        seen, _ = self.run_probe()
+        self.assertEqual(seen[0][1], True)
+        self.assertFalse(b.LOCK.exists())
+        b.LOCK.mkdir()
+        (b.LOCK / "bench.py").write_text(f"/elsewhere/server.pid\n{os.getpid()}\n")
+        with self.assertRaises(SystemExit):
+            self.run_probe()
+        self.assertTrue((b.LOCK / "bench.py").exists())
+
+    def test_probe_in_a_window(self):
+        """Inside a window the lock is the window's: the probe runs under it, leaves it alone, and asks for no other
+        server's end, which the window's own steps see to."""
+        b.LOCK.mkdir()
+        os.environ["BENCH_LOCK_HELD"] = "1"
+        try:
+            seen, _ = self.run_probe(others=["4242"])
+        finally:
+            del os.environ["BENCH_LOCK_HELD"]
+        self.assertEqual(seen[0][1], True)
+        self.assertEqual(list(b.LOCK.iterdir()), [])
+
+    def test_probe_term_stops_its_child(self):
+        """A TERM to the probe's bench.py alone stops the MLX process before the lock is freed, not after."""
+        import signal
+        (self.d / "probe.py").write_text(
+            "import os, sys, time\nopen(sys.argv[0] + '.pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+        driver = (f"import sys; sys.path.insert(0, {str(HERE)!r}); import bench as b; from pathlib import Path\n"
+                  f"d = Path({str(self.d)!r}); b.LOCK, b.PIDFILE, b.OUT, b.HERE = d / 'window.lock', d / 'server.pid', d, d\n"
+                  f"b.MLX_PY, b.MAX_LOAD1, b.env_state = Path(sys.executable), 1e9, lambda: {{'ac': True}}\n"
+                  "b.other_servers = lambda: []\nb.probe()\n")
+        p = subprocess.Popen([sys.executable, "-c", driver], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pidfile = self.d / "probe.py.pid"
+        for _ in range(200):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+        self.assertTrue(b.LOCK.is_dir())
+        p.send_signal(signal.SIGTERM)
+        p.wait(10)
+        time.sleep(0.2)
+        self.assertFalse(b.LOCK.exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
 # Stand-ins for the commands window.sh runs, which log each call with whether the lock is held. launchctl reports
 # the production job loaded until it is booted out, and the window's own job in the state STATE/window holds;
 # pgrep finds an mlx-serve the number of times in STATE/pgrep. With STATE/slowstep, a step records its pid and
@@ -655,6 +1145,7 @@ class Window(unittest.TestCase):
         self.lock = self.d / ".mlx-serve" / "window.lock"
         self.env = dict(os.environ, PATH=f"{self.d / 'bin'}:{os.environ['PATH']}", HOME=str(self.d),
                         LOG=str(self.d / "log"), STATE=str(self.d / "state"))
+        self.env.pop("BENCH_MLX_PY", None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -785,6 +1276,17 @@ class Window(unittest.TestCase):
         plist = (self.d / "state" / "plist").read_text()
         self.assertIn("<key>ExitTimeOut</key><integer>240</integer>", plist)
         self.assertIn(f"<string>{self.d / 'bench'}/window.sh</string>", plist)
+        self.assertNotIn("BENCH_MLX_PY", plist)
+
+    def test_detach_passes_the_mlx_python_on(self):
+        """launchd passes no environment on, so a detached window gets BENCH_MLX_PY in its job when this shell set it:
+        probe then runs in the python check found."""
+        (self.d / "state" / "window").write_text("not running")
+        self.env["BENCH_MLX_PY"] = "/opt/mlx/bin/python"
+        r, _ = self.detach()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("<key>BENCH_MLX_PY</key><string>/opt/mlx/bin/python</string></dict>",
+                      (self.d / "state" / "plist").read_text())
 
 
 @unittest.skipUnless(sys.platform == "darwin", "serve() and the sampler read macOS tools")

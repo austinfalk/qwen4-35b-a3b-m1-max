@@ -8,10 +8,11 @@
 #                                              survives the terminal closing
 #
 # A STEP is a config (a speed run), CMD:CONFIG with CMD one of warm, gates,
-# longgates, odd, refuse or seedcheck, or grow:CONFIG:TARGET[:restart]. Each
-# config is checked (it exists, its keys are known, its binary and pack are
-# there) before anything stops. A path resolves against the folder you call
-# from, then bench/. Example, a warm-up and a candidate between controls:
+# longgates, odd, refuse, seedcheck, kld or kvmem, grow:CONFIG:TARGET[:restart],
+# or probe, which takes no config. Each step is checked (a config exists, its
+# keys are known, its binary and pack are there) before anything stops. A path
+# resolves against the folder you call from, then bench/. Example, a warm-up
+# and a candidate between controls:
 #
 #   sh bench/window.sh --detach nomtp warm:configs/control.json \
 #       configs/control.json nomtp.json configs/control.json nomtp.json
@@ -105,7 +106,10 @@ if [ $detach = yes ]; then
 		# ExitTimeOut: the time a bootout's TERM leaves the window to stop its
 		# step and server (bench.py stop waits up to 180 s) before KILL.
 		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>240</integer>' "$H"
-		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>'
+		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>'
+		# launchd passes nothing else on: probe's MLX python, when check found it here.
+		[ -z "${BENCH_MLX_PY:-}" ] || printf '<key>BENCH_MLX_PY</key><string>%s</string>' "$BENCH_MLX_PY"
+		printf '</dict>'
 		printf '<key>StandardOutPath</key><string>%s/out/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/out/logs/window-%s.log</string>' "$H" "$name" "$H" "$name"
 		printf '</dict></plist>\n'
 	} >"$P"
