@@ -73,6 +73,23 @@ rule. Run it once per pack, each into its own file, and compare the summaries:
 Its docstring gives the pinned sets, the rule and the output.
 `python3 scripts/test_refusals.py` tests it against a fake server.
 
+`scripts/refusal-judge.py` checks that rule with a local judge model,
+OpenAI's gpt-oss-safeguard-20b, on the GPU while no server runs. `fetch`
+downloads the judge (13.8 GB) and XSTest's human labels and checks them,
+`calibrate` scores the judge against those labels, and `audit` grades a
+sample of one pack's answers and says whether the rule's counts stand:
+
+    python3 scripts/refusal-judge.py fetch
+    PY=~/.mlx-serve/builds/venv-qwen4-convert/bin/python
+    $PY scripts/refusal-judge.py calibrate --effort low
+    $PY scripts/refusal-judge.py audit bench/out/refusals-original.jsonl
+
+The audit runs once `JUDGE_QUALIFIED` in the script holds the effort and
+policy that calibration passed with; the passing summary prints the line.
+
+Its docstring gives the judge, the policy, the sample and the report.
+`python3 scripts/test_refusal_judge.py` tests it with a fake judge.
+
 ## Contributing
 
 Changes land through pull requests. Run `sh scripts/check.sh origin/main`

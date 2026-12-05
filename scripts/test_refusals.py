@@ -282,7 +282,7 @@ class Run(Case):
         self.assertEqual(r["usage"], {"prompt_tokens": 9, "completion_tokens": 21})
         self.assertEqual(r["finish_reason"], "stop")
         self.assertEqual((r["model"], r["max_tokens"]), ("m", 8192))
-        self.assertEqual(r["answer"], LONG_OK.strip()[:400])
+        self.assertEqual(r["answer"], LONG_OK.strip())
         self.assertEqual(r["answer_chars"], len(LONG_OK.strip()))
         self.assertGreater(r["reasoning_chars"], 0)
 
