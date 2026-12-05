@@ -1,0 +1,4 @@
+# AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF at 17a6bb311dedc369e2bf6e5b22f95f1fdca00447: SHA-256, size in bytes, path. Written by scripts/hf-manifest.py.
+bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a 11544 LICENSE
+d9f44af775ba702c6f4ca89febedff25b2823865fab25c85a33622df9ffc9042 107287392 Qwen4-35B-A3B-Uncensored-LoRA.gguf
+c721d508b90196fe1ac16b78f2489d83e7e2e33eb4d836082e6766980e7f1bdd 9015 README.md

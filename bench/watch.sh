@@ -47,12 +47,9 @@ for e in json.load(sys.stdin)["siblings"]:
 # A new revision counts only if a file scripts/fetch.sh downloads changed.
 hf_line "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION"
 files_line "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION" "$R/config/model-source.sha256"
-hf_line "$ADAPTER_OU_REPO" "$ADAPTER_OU_REVISION"
-files_line "$ADAPTER_OU_REPO" "$ADAPTER_OU_REVISION" "$R/config/adapter-openuncensored.sha256"
-hf_line "$ADAPTER_OU_EDIT_REPO" "$ADAPTER_OU_EDIT_REVISION"
-files_line "$ADAPTER_OU_EDIT_REPO" "$ADAPTER_OU_EDIT_REVISION" "$R/config/adapter-openuncensored-edit.sha256"
-hf_line "$ADAPTER_EG_REPO" "$ADAPTER_EG_REVISION"
-files_line "$ADAPTER_EG_REPO" "$ADAPTER_EG_REVISION" "$R/config/adapter-electroglyph.sha256"
+hf_line "$ADAPTER_AC_REPO" "$ADAPTER_AC_REVISION"
+files_line "$ADAPTER_AC_REPO" "$ADAPTER_AC_REVISION" "$R/config/adapter-atomicchat.sha256"
+hf_line "$UPSTREAM_PACK_REPO" "$UPSTREAM_PACK_REVISION"
 
 tag=$(gh release list -R ddalcu/mlx-serve -L 1 --json tagName --jq '.[0].tagName' 2>/dev/null)
 line "ddalcu/mlx-serve release" "$MLX_SERVE_TAG" "$tag"

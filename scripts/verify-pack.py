@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Check a converted pack against another, tensor by tensor, without loading either.
+
+    verify-pack.py upstream PACK [--sample-gb N]   against upstream's pack on the Hub (scripts/pins.sh):
+                                                   every tensor's name, dtype and shape, the small files,
+                                                   and the bytes of a sample of tensors, by range requests
+    verify-pack.py original PACK ORIGINAL          an edited pack against the original pack: the same
+                                                   tensors, every edited weight differs, and nothing else
+
+Standard library only. Reads only safetensors headers and the bytes it compares.
+A Hugging Face token in ~/.cache/huggingface/token is sent as a header when present, to the Hub only (never on to
+the host a download redirects to), and never printed. Exits non-zero on any mismatch.
+"""
+import argparse
+import hashlib
+import json
+import re
+import socket
+import struct
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+TOKEN = Path("~/.cache/huggingface/token").expanduser()
+# What scripts/merge-uncensoring.py edits, as the pack names it: the residual writers and the token embedding.
+EDITED = (r"^model\.(embed_tokens|layers\.\d+\.(self_attn\.o_proj|linear_attn\.out_proj|mlp\.shared_expert\.down_proj"
+          r"|mlp\.switch_mlp\.down_proj|ple\.value_proj))\.(weight|scales|biases)$")
+SMALL = ("config.json", "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt", "chat_template.jinja",
+         "generation_config.json", "preprocessor_config.json", "video_preprocessor_config.json")
+
+
+# Sites the merge edits: every one of these weights must differ from the original's.
+SITES = 122
+
+
+def pins():
+    """UPSTREAM_PACK_REPO and UPSTREAM_PACK_REVISION from scripts/pins.sh."""
+    text = (Path(__file__).resolve().parent / "pins.sh").read_text()
+    return tuple(re.search(rf"^{k}=(\S+)", text, re.M)[1] for k in ("UPSTREAM_PACK_REPO", "UPSTREAM_PACK_REVISION"))
+
+
+def get(url, start=None, end=None, tries=4):
+    req = urllib.request.Request(url)
+    if TOKEN.exists() and TOKEN.read_text().strip():  # unredirected: the Hub's redirect goes to a CDN host
+        req.add_unredirected_header("Authorization", "Bearer " + TOKEN.read_text().strip())
+    if start is not None:
+        req.add_header("Range", f"bytes={start}-{end - 1}")
+    for n in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                if start is not None and r.status != 206:  # a server that ignored Range would send the whole shard
+                    sys.exit(f"{url}: asked for a range, got HTTP {r.status}")
+                data = r.read()
+            break
+        except (urllib.error.URLError, ConnectionError, socket.timeout) as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 or n == tries - 1:
+                sys.exit(f"{url}: {e}")
+            time.sleep(5 * 2 ** n)
+    if start is not None and len(data) != end - start:
+        sys.exit(f"{url}: asked for {end - start} bytes, got {len(data)}")
+    return data
+
+
+class Remote:
+    def __init__(self, repo, rev):
+        self.base = f"https://huggingface.co/{repo}/resolve/{rev}/"
+
+    def file(self, name):
+        return get(self.base + name)
+
+    def header(self, name):
+        n = struct.unpack("<Q", get(self.base + name, 0, 8))[0]
+        return json.loads(get(self.base + name, 8, 8 + n)), 8 + n
+
+    def tensor(self, name, info, data_start):
+        a, b = info["data_offsets"]
+        return get(self.base + name, data_start + a, data_start + b)
+
+
+class Local:
+    def __init__(self, folder):
+        self.dir = Path(folder)
+
+    def file(self, name):
+        return (self.dir / name).read_bytes()
+
+    def header(self, name):
+        with open(self.dir / name, "rb") as f:
+            n = struct.unpack("<Q", f.read(8))[0]
+            return json.loads(f.read(n)), 8 + n
+
+    def tensor(self, name, info, data_start):
+        a, b = info["data_offsets"]
+        with open(self.dir / name, "rb") as f:
+            f.seek(data_start + a)
+            return f.read(b - a)
+
+
+def tensors(src):
+    """Every tensor: name -> (file, header entry, the file's data start)."""
+    index = json.loads(src.file("model.safetensors.index.json"))
+    out = {}
+    for name in sorted(set(index["weight_map"].values())):
+        header, start = src.header(name)
+        header.pop("__metadata__", None)
+        for k, info in header.items():
+            out[k] = (name, info, start)
+    missing = set(index["weight_map"]) ^ set(out)
+    if missing:
+        sys.exit(f"the index and the shards disagree on {len(missing)} tensors, such as {sorted(missing)[:3]}")
+    return out
+
+
+def compare_layout(a, b, label):
+    bad = 0
+    for k in sorted(set(a) | set(b)):
+        if k not in a or k not in b:
+            print(f"  only in {'theirs' if k not in a else 'ours'}: {k}")
+            bad += 1
+            continue
+        (_, x, _), (_, y, _) = a[k], b[k]
+        if (x["dtype"], x["shape"]) != (y["dtype"], y["shape"]):
+            print(f"  {k}: ours {x['dtype']} {x['shape']}, {label} {y['dtype']} {y['shape']}")
+            bad += 1
+    print(f"layout: {len(a)} tensors ours, {len(b)} {label}, {bad} differ")
+    return bad
+
+
+def same_bytes(ours, theirs, a, b, keys):
+    bad = 0
+    for k in keys:
+        x = hashlib.sha256(ours.tensor(*a[k])).hexdigest()
+        y = hashlib.sha256(theirs.tensor(*b[k])).hexdigest()
+        if x != y:
+            print(f"  bytes differ: {k}")
+            bad += 1
+    return bad
+
+
+# What sample() always reads, each group of which must name a tensor: a full-attention layer (3), Gated DeltaNet
+# layers (0, 39), the PLE layer (1) with the first of its n-gram tables, the MTP head, the embedding, the LM head,
+# and a slice of the vision tower: 330 tensors, 7.1 GB of upstream's.
+ALWAYS = {"layers 0, 1, 3 and 39": r"model\.layers\.(0|1|3|39)\.(?!ple\.ple_embedding\.ngram_embedding\.)",
+          "the first n-gram table": r"model\.layers\.\d+\.ple\.ple_embedding\.ngram_embedding\.0\.",
+          "the MTP head": r"mtp\.", "the embedding": r"model\.embed_tokens\.", "the LM head": r"lm_head\.",
+          "the vision tower's first block, patch and merger":
+              r"model\.vision_tower\.(blocks\.0\.|patch_embed\.|pos_embed\.|merger\.)"}
+
+
+def sample(t, budget):
+    """Every tensor ALWAYS names, then the smallest of the rest within `budget` more bytes. Exits when a group
+    names no tensor, so a renamed layout cannot shrink the sample unseen."""
+    size = {k: v[1]["data_offsets"][1] - v[1]["data_offsets"][0] for k, v in t.items()}
+    first = []
+    for what, pat in ALWAYS.items():
+        got = [k for k in t if re.match(pat, k)]
+        if not got:
+            sys.exit(f"no tensor of {what} ({pat}): the layout is not the one this sample was written for")
+        first += [k for k in got if k not in first]
+    keys, used, extra = list(first), sum(size[k] for k in first), 0
+    for k in sorted((k for k in t if k not in first), key=lambda k: size[k]):
+        if extra + size[k] > budget:
+            break
+        keys.append(k)
+        extra += size[k]
+    return keys, used + extra
+
+
+def upstream(args):
+    ours, theirs = Local(args.pack), Remote(*pins())
+    a, b = tensors(ours), tensors(theirs)
+    bad = compare_layout(a, b, "upstream's")
+    for name in SMALL:
+        x, y = ours.file(name), theirs.file(name)
+        if name == "config.json":
+            x, y = json.loads(x), json.loads(y)
+        if x != y:
+            print(f"  {name} differs")
+            bad += 1
+    keys, used = sample({k: v for k, v in a.items() if k in b}, args.sample_gb * 1e9)
+    print(f"bytes: {len(keys)} of {len(a)} tensors, {used / 1e9:.2f} GB, by range requests", flush=True)
+    bad += same_bytes(ours, theirs, a, b, keys)
+    print("PASS: matches upstream's pack" if not bad else f"FAIL: {bad} differences")
+    return bad
+
+
+def original(args):
+    ours, orig = Local(args.pack), Local(args.original)
+    a, b = tensors(ours), tensors(orig)
+    bad = compare_layout(a, b, "the original's")
+    differ = [k for k in sorted(a) if k in b and hashlib.sha256(ours.tensor(*a[k])).digest()
+              != hashlib.sha256(orig.tensor(*b[k])).digest()]
+    layers = sorted({int(m[1]) for k in differ if (m := re.match(r"model\.layers\.(\d+)\.", k))})
+    kinds = sorted({re.sub(r"model\.layers\.\d+\.", "", k).rsplit(".", 1)[0] for k in differ})
+    print(f"bytes: {len(differ)} of {len(a)} tensors differ, in layers {layers}")
+    for k in kinds:
+        print(f"  {k}")
+    stray = [k for k in differ if not re.search(EDITED, k)]
+    if stray:
+        print(f"  outside the residual writers: {stray[:5]}")
+    sites = [k for k in sorted(a) if re.search(EDITED, k) and k.endswith(".weight")]
+    same = [k for k in sites if k not in differ]
+    if len(sites) != SITES:
+        print(f"  the pack has {len(sites)} residual-writer weights, not the {SITES} the merge edits")
+    if same:
+        print(f"  {len(same)} edited weights are the original's, such as {same[:3]}")
+    bad += len(stray) + len(same) + (len(sites) != SITES)
+    print(f"PASS: the merge changed all {SITES} weights it edits and nothing else" if not bad
+          else f"FAIL: {bad} differences")
+    return bad
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("upstream")
+    p.add_argument("pack")
+    p.add_argument("--sample-gb", type=float, default=2.0, help="GB to read beyond what is always read (7.1 GB)")
+    p = sub.add_parser("original")
+    p.add_argument("pack")
+    p.add_argument("original")
+    args = ap.parse_args()
+    sys.exit(1 if {"upstream": upstream, "original": original}[args.cmd](args) else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -105,9 +105,7 @@ tmutil addexclusion "$LLM_HOME/.mlx-serve" 2>/dev/null || true
 if [ $# -eq 3 ]; then
 	fetch_repo "$1" "$2" "$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 elif [ $# -eq 0 ]; then
-	fetch_repo "$ADAPTER_OU_REPO" "$ADAPTER_OU_REVISION" "$LLM_REPO/config/adapter-openuncensored.sha256"
-	fetch_repo "$ADAPTER_OU_EDIT_REPO" "$ADAPTER_OU_EDIT_REVISION" "$LLM_REPO/config/adapter-openuncensored-edit.sha256"
-	fetch_repo "$ADAPTER_EG_REPO" "$ADAPTER_EG_REVISION" "$LLM_REPO/config/adapter-electroglyph.sha256"
+	fetch_repo "$ADAPTER_AC_REPO" "$ADAPTER_AC_REVISION" "$LLM_REPO/config/adapter-atomicchat.sha256"
 	fetch_repo "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION" "$LLM_REPO/config/model-source.sha256"
 else
 	die "usage: sh scripts/fetch.sh [REPO REVISION MANIFEST]"

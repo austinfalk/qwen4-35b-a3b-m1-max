@@ -1,5 +1,0 @@
-# electroglyph/Qwen4-35B-A3B-uncensored-LoRA at 068b2ae00b9f1bf73849ddbe079b6254637e1f21: SHA-256, size in bytes, path. Written by scripts/hf-manifest.py.
-f3d3a7d38638b978de372faa8b1fb8dcb08aaf7bbac93dcfb8cc0e9816497dec 249 README.md
-a774a008a7e911b0775c7dd9c61be4f599b4c46887dc599993ced49f02e029fe 5476 adapter_config.json
-7d6264ac2c27029dd35063eb8f8d668a9b8ecaca541bc180c42a19e731009bb2 611326888 adapter_model.safetensors
-51e2101d6188356d4e38e6eeaf19f6c77a6f61c63f24fe20ab5acf03343fd3bb 80 liber_adapter.json
