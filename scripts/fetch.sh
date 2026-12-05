@@ -1,8 +1,8 @@
 #!/bin/sh
 # Download pinned Hugging Face repos and check every file against its manifest.
 #
-#     sh scripts/fetch.sh                        every source scripts/pins.sh pins
-#     sh scripts/fetch.sh REPO REVISION MANIFEST one repo, such as an adapter candidate
+#     sh scripts/fetch.sh                        the release and AtomicChat's adapter
+#     sh scripts/fetch.sh REPO REVISION MANIFEST one repo, such as the comparison candidate
 #
 # A repo lands in ~/.mlx-serve/models/REPO. A manifest (config/*.sha256, from
 # scripts/hf-manifest.py) lists each file's SHA-256, size and path at the

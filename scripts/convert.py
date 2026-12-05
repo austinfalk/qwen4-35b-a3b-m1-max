@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Convert Qwen's Qwen4-35B-A3B release into the 8-bit MLX pack mlx-serve loads, optionally with AtomicChat's
-uncensoring adapter merged first. scripts/convert.sh runs it, under the GPU lock, in the pinned environment.
+uncensoring adapter merged first or another edit's weights in place of the release's. scripts/convert.sh runs
+it, under the GPU lock, in the pinned environment.
 
     python -I scripts/convert.py SRC DST                                  the original
     python -I scripts/convert.py SRC DST --merge ADAPTER.gguf --scale S [--merge-sha256 HEX]
                                                                           AtomicChat's LoRA merged first
+    python -I scripts/convert.py SRC DST --weights DIR                    an edited checkpoint's tensors
 
 The trunk and the vision tower go through mlx-lm's Qwen4 port the way `mlx_lm.convert -q --q-bits 8
 --q-group-size 64` does: every weight 8-bit affine in groups of 64 but the routers, the vision tower BF16.
@@ -16,7 +18,9 @@ upstream's head bytes match the first, its trunk bytes the second. The tokenizer
 `tokenizer-compat/`. scripts/verify-pack.py compares the result with upstream's pack.
 
 A merge (scripts/merge-uncensoring.py) changes the release's BF16 tensors before anything else, in F32,
-rounded once to BF16. The MTP head is the release's in both packs.
+rounded once to BF16. `--weights` takes an edited checkpoint of the release instead: each of its tensors
+replaces the release's of the same key and layout, and the release keeps the rest, the configs and the
+tokenizer. The MTP head is the release's in every pack.
 
 The pack is written to DST.partial and moved to DST when complete, with `.converted` naming its recipe.
 """
@@ -54,7 +58,7 @@ def sha256(path):
     return h.hexdigest()
 
 
-# --- edits: release key -> a function of the BF16 tensor ---------------------------------------------------
+# --- edits: release key -> a function of the release's tensor ----------------------------------------------
 
 def load_merge():
     """scripts/merge-uncensoring.py, which a hyphen keeps from a plain import."""
@@ -71,10 +75,25 @@ def apply_edits(weights, edits):
             sys.exit(f"the edit names {key}, which the release does not have")
         w = weights[key]
         new = edit(w)
-        if new.shape != w.shape or w.dtype != mx.bfloat16:
-            sys.exit(f"{key}: the edit gives {new.shape}, the release holds {w.shape} {w.dtype}")
+        if new.shape != w.shape or new.dtype != w.dtype:
+            sys.exit(f"{key}: the edit gives {new.shape} {new.dtype}, the release holds {w.shape} {w.dtype}")
         weights[key] = new
-    print(f"merged {len(edits)} edited tensors", file=sys.stderr, flush=True)
+    print(f"edited {len(edits)} tensors of the release", file=sys.stderr, flush=True)
+
+
+def checkpoint_edits(ckpt, src):
+    """An edited checkpoint of the release as edits: each of its tensors, loaded lazily, replaces the release's.
+    It must hold every tensor of the release but the MTP head, so the pack never mixes the two. An edit hands its
+    tensor over (pop), so once applied the model is its only owner: a reference kept here would hold every evaluated
+    tensor, all 112 GB of them, until the conversion ends."""
+    index = json.loads((ckpt / "model.safetensors.index.json").read_text())["weight_map"]
+    release = json.loads((src / "model.safetensors.index.json").read_text())["weight_map"]
+    if kept := sorted(k for k in release if k not in index and not k.startswith("mtp.")):
+        sys.exit(f"{ckpt} lacks {len(kept)} of the release's tensors outside the MTP head, such as {kept[0]}")
+    shards = {f: mx.load(str(ckpt / f)) for f in sorted(set(index.values()))}
+    if missing := [k for k, f in index.items() if k not in shards[f]]:
+        sys.exit(f"{ckpt}: the index puts {len(missing)} tensors in shards that do not hold them, such as {missing[0]}")
+    return {k: (lambda _, s=shards[f], k=k: s.pop(k)) for k, f in index.items()}
 
 
 # --- the MTP head ------------------------------------------------------------------------------------------
@@ -188,10 +207,13 @@ def main():
     ap.add_argument("--merge", type=Path, help="AtomicChat's LoRA GGUF, merged before quantizing")
     ap.add_argument("--scale", type=float, help="the adapter's scale, as its card gives it")
     ap.add_argument("--merge-sha256", help="the adapter's SHA-256 as pinned: refuse a file that differs")
+    ap.add_argument("--weights", type=Path, help="an edited checkpoint of the release, whose tensors replace its own")
     ap.add_argument("--recipe", default="{}", help="JSON the caller adds to .converted")
     args = ap.parse_args()
     if (args.merge is None) != (args.scale is None):
         ap.error("--merge and --scale go together")
+    if args.merge and args.weights:
+        ap.error("--merge and --weights are two different edits: give one")
     edits, recipe = {}, json.loads(args.recipe)
     if args.merge:
         digest = sha256(args.merge)
@@ -199,6 +221,9 @@ def main():
             sys.exit(f"{args.merge} has SHA-256 {digest}, not the pinned {args.merge_sha256}")
         edits = load_merge().edits(args.merge, args.scale)
         recipe |= {"merge": args.merge.name, "merge_sha256": digest, "scale": args.scale}
+    if args.weights:
+        edits = checkpoint_edits(args.weights, args.src)
+        recipe |= {"weights_index_sha256": sha256(args.weights / "model.safetensors.index.json")}
     convert(args.src, args.dst, edits, recipe)
 
 
