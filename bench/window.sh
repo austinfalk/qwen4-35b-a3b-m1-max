@@ -56,11 +56,23 @@ set +f
 # One lock for the machine, shared with the sibling repo: a window run from
 # any checkout or worktree must block every other GPU job.
 LOCK=$HOME/.mlx-serve/window.lock
+# Who holds the lock and what to do, as bench.py's held() says it.
 held_by() {
 	if [ -f "$LOCK/window" ]; then
-		echo "window.sh pid $(sed -n 1p "$LOCK/window") in $(sed -n 2p "$LOCK/window")"
+		_pid=$(sed -n 1p "$LOCK/window")
+		_where=$(sed -n 2p "$LOCK/window")
+		if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+			echo "window.sh pid $_pid in $_where; wait for it to end"
+		else
+			echo "window.sh pid $_pid in $_where, which no longer runs. Run python3 bench/bench.py stop in that checkout, then rm -r $LOCK"
+		fi
 	elif [ -f "$LOCK/bench.py" ]; then
-		echo "bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
+		_pid=$(sed -n 2p "$LOCK/bench.py")
+		if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+			echo "bench.py pid $_pid in the checkout with $(head -1 "$LOCK/bench.py"); wait for it to end"
+		else
+			echo "a server bench.py serve started in the checkout with $(head -1 "$LOCK/bench.py"). Run python3 bench/bench.py stop there; if that checkout is gone and no server runs, rm -r $LOCK"
+		fi
 	else
 		echo "another window, a build, or a script that took the lock. If none runs, rm -r $LOCK"
 	fi

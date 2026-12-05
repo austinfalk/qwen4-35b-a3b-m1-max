@@ -123,9 +123,11 @@ class Steps(unittest.TestCase):
         for n in b.CORPUS:
             (self.d / "corpus" / n).write_text("text")
         self.saved = b.BASE_CONFIG
-        b.BASE_CONFIG = self.base({"bin": sys.executable, "model": str(self.d), "set": {"--mtp": None},
+        self.bin = self.d / "mlx-serve"  # an executable under the server's name
+        self.bin.symlink_to(sys.executable)
+        b.BASE_CONFIG = self.base({"bin": str(self.bin), "model": str(self.d), "set": {"--mtp": None},
                                    "env": {"MLX_X": "100", "KEEP": "1"}})
-        self.real = {"bin": sys.executable, "model": str(self.d)}  # a candidate that names its own, for subprocesses
+        self.real = {"bin": str(self.bin), "model": str(self.d)}  # a candidate that names its own
         (self.d / "good.json").write_text(json.dumps({**self.real, "set": {"--kv-quant": "4"}, "workloads": ["greedy"]}))
         (self.d / "typo.json").write_text('{"sett": {"--kv-quant": "4"}}')
         (self.d / "badbin.json").write_text('{"bin": "/nonexistent/mlx-serve"}')
@@ -167,6 +169,13 @@ class Steps(unittest.TestCase):
         self.assertEqual(b.check_step("good.json", [self.d])[1], [])
         (self.d / "noexec.json").write_text(json.dumps({**self.real, "bin": str(self.d / "typo.json")}))
         self.assertIn("is not executable", b.check_step("noexec.json", [self.d])[1][0])
+
+    def test_binary_is_named_mlx_serve(self):
+        """stop() and window.sh find a server by its name, so a binary under another name fails the check."""
+        (self.d / "python.json").write_text(json.dumps({**self.real, "bin": sys.executable}))
+        errs = b.check_step("python.json", [self.d])[1]
+        self.assertEqual(len(errs), 1)
+        self.assertIn(f"bin {sys.executable} is not named mlx-serve", errs[0])
 
     def test_control_is_the_base(self):
         """The tracked control runs the tracked base: its binary and pack at upstream's defaults, which
@@ -472,6 +481,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if mode == "drop-keyless" and "Authorization" not in self.headers:  # hang up without an answer
+            self.close_connection = True; return
         if mode == "404" or (key and strict and self.headers.get("Authorization") != "Bearer " + key):
             self.send_response(401 if mode != "404" else 404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
@@ -555,14 +566,23 @@ class Lock(unittest.TestCase):
         b.stop()
         self.assertFalse(b.LOCK.exists())
 
-    def sleeper(self):
-        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    def sleeper(self, name="sleep"):
+        """A process that sleeps under `name`: sleep itself, or a program built here under the server's name (a
+        copy of sleep will not do: macOS kills a copied system binary, and a script runs as its shell)."""
+        exe = shutil.which("sleep")
+        if name != "sleep":
+            if not shutil.which("cc"):
+                self.skipTest("no C compiler to build a stand-in named mlx-serve")
+            (self.d / "s.c").write_text("#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n")
+            exe = str(self.d / name)
+            subprocess.run(["cc", "-o", exe, str(self.d / "s.c")], check=True, capture_output=True)
+        p = subprocess.Popen([exe, "30"], start_new_session=True)
         self.addCleanup(lambda: (p.kill(), p.wait()))
         return p
 
     def test_stop_refuses_under_a_live_window(self):
-        """Run outside it, stop() leaves a live window's step server alone; the window's own stop proceeds."""
-        server = self.sleeper()
+        """Run outside it, stop() leaves a live window's step server alone; the window's own stop kills it."""
+        server = self.sleeper("mlx-serve")
         b.PIDFILE.write_text(str(server.pid))
         b.LOCK.mkdir(); (b.LOCK / "window").write_text(f"{os.getppid()}\n/elsewhere/bench\n")
         with self.assertRaises(SystemExit) as e:
@@ -578,6 +598,7 @@ class Lock(unittest.TestCase):
         finally:
             del os.environ["BENCH_LOCK_HELD"]
         self.assertFalse(b.PIDFILE.exists())
+        self.assertIsNotNone(server.wait(timeout=10))
 
     def test_stop_kills_only_mlx_serve(self):
         """A pidfile whose pid now runs another program is stale: stop() drops it and kills nothing."""
@@ -685,6 +706,19 @@ class Window(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("another GPU job holds", r.stdout)
         self.assertEqual(calls, ["python3 check held"])
+        self.assertTrue(self.lock.is_dir())
+
+    def test_held_lock_names_what_to_do(self):
+        """A window's marker in the lock names its pid and checkout: wait while it runs; once it is gone, stop its
+        server there and free the lock."""
+        self.lock.mkdir(parents=True)
+        (self.lock / "window").write_text(f"{os.getpid()}\n/elsewhere/bench\n")
+        r, _ = self.window()
+        self.assertIn(f"window.sh pid {os.getpid()} in /elsewhere/bench; wait for it to end", r.stdout)
+        gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+        (self.lock / "window").write_text(f"{gone.stdout.strip()}\n/elsewhere/bench\n")
+        r, _ = self.window()
+        self.assertIn("which no longer runs. Run python3 bench/bench.py stop in that checkout, then rm -r", r.stdout)
         self.assertTrue(self.lock.is_dir())
 
     def test_a_server_that_stays_fails_the_window(self):
@@ -870,8 +904,17 @@ class Server(unittest.TestCase):
         b.stop()
         with self.assertRaises(SystemExit) as e:
             self.serve("keyless", BOOT_OK, keyed=True)
-        self.assertIn("without the key was not refused", str(e.exception))
+        self.assertIn("a request without the key got HTTP 200, not HTTP 401", str(e.exception))
         self.assertFalse(b.PIDFILE.exists())
+
+    def test_a_dropped_keyless_probe_stops_the_server(self):
+        """A keyless request that the server drops, rather than refuses, fails the step, and stops the server
+        and gives back the lock: no error leaves either behind."""
+        with self.assertRaises(SystemExit) as e:
+            self.serve("drop-keyless", BOOT_OK, keyed=True)
+        self.assertIn("a request without the key got RemoteDisconnected", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertFalse(b.LOCK.exists())
 
     def test_waits_for_the_ngram_table(self):
         """A boot that starts reading the n-gram table is ready only once the read is done, and records it; one

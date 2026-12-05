@@ -199,7 +199,7 @@ do it when you plan the window), or *(not yet)*.
 | Stop the sibling's production server (`com.llmserver.mlx-serve`) when it is loaded, wait until no `mlx-serve` runs, and leave it stopped | done: `window.sh` |
 | Check every step's config, its keys, its binary and its pack before anything stops; start each pack's tokenizer and count a string; require the corpus files, and the edit workload's files at `EDIT_COMMIT` | done: `bench.py check` |
 | A failed step stops the window | done |
-| `serve()` stops at once on an HTTP 4xx or a malformed reply, and retries only a refused, reset or dropped connection, a timeout, or a 5xx | done |
+| `serve()` stops at once on an HTTP 4xx or a malformed reply, and retries only a refused, reset or dropped connection, a timeout, or a 5xx. Whatever ends its wait, it leaves no server running | done |
 | Measure only once the n-gram table's background read is done | done: `serve()` |
 | Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
@@ -286,7 +286,7 @@ adds `--host 127.0.0.1 --port 8002 --log-file off` to every server.
 
 | Key | Meaning |
 |---|---|
-| `bin` | Another mlx-serve binary, such as a candidate from `bench/build.sh NAME` |
+| `bin` | Another mlx-serve binary, such as a candidate from `bench/build.sh NAME`. Its file must be named `mlx-serve`: `bench.py stop` and `window.sh` find a server by that name |
 | `model` | Another pack |
 | `set` | Flags to add or replace, `{"--flag": "value"}`, or `null` for a bare flag |
 | `drop` | Flags to remove |
