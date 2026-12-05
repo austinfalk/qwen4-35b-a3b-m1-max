@@ -16,9 +16,14 @@
 #   sh bench/window.sh --detach nomtp warm:configs/control.json \
 #       configs/control.json nomtp.json configs/control.json nomtp.json
 #
-# The log is bench/out/logs/window-NAME.log. A window killed hard keeps the
-# lock, and its step server may still run: run python3 bench/bench.py stop
-# in its checkout, check no window runs, then rm -r ~/.mlx-serve/window.lock.
+# The log is bench/out/logs/window-NAME.log. --detach refuses while the lock
+# is held or the window's launchd job still runs, so it never boots out a
+# running window. Stopped (INT, TERM or launchctl bootout), a window kills
+# its step, stops the step's server and frees the lock; the job gets 240 s
+# for that before launchd kills it. A window killed hard (KILL) keeps the
+# lock, and its step server may still run: once its pid in
+# ~/.mlx-serve/window.lock/window is gone, run python3 bench/bench.py stop in
+# its checkout, then rm -r ~/.mlx-serve/window.lock.
 caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
@@ -48,12 +53,36 @@ set -- $steps
 unset IFS
 set +f
 
+# One lock for the machine, shared with the sibling repo: a window run from
+# any checkout or worktree must block every other GPU job.
+LOCK=$HOME/.mlx-serve/window.lock
+held_by() {
+	if [ -f "$LOCK/window" ]; then
+		echo "window.sh pid $(sed -n 1p "$LOCK/window") in $(sed -n 2p "$LOCK/window")"
+	elif [ -f "$LOCK/bench.py" ]; then
+		echo "bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
+	else
+		echo "another window, a build, or a script that took the lock. If none runs, rm -r $LOCK"
+	fi
+}
+
 if [ $detach = yes ]; then
 	# Not the sibling inkling-2-mini-m1-max repo's com.llmserver.bench-window:
 	# a detached window here must not boot out one detached there.
 	L=com.llmserver.bench-window-qwen4
 	P=$H/out/logs/$L.plist
-	launchctl bootout "gui/$(id -u)/$L" 2>/dev/null
+	J=gui/$(id -u)/$L
+	# Booting out a running window would leave its step server and the lock
+	# behind; a finished one stays loaded and is booted out to load anew.
+	if launchctl print "$J" 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; then
+		echo "window $name not started: $L still runs a window; its log is in bench/out/logs"
+		exit 1
+	fi
+	if [ -d "$LOCK" ]; then
+		echo "window $name not started: another GPU job holds $LOCK: $(held_by)"
+		exit 1
+	fi
+	launchctl bootout "$J" 2>/dev/null
 	sleep 1
 	{
 		printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
@@ -61,7 +90,9 @@ if [ $detach = yes ]; then
 		printf '<string>/bin/sh</string><string>%s/window.sh</string><string>%s</string>' "$H" "$name"
 		for a in "$@"; do printf '<string>%s</string>' "$a"; done
 		# Interactive: launchd throttles other jobs.
-		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string>' "$H"
+		# ExitTimeOut: the time a bootout's TERM leaves the window to stop its
+		# step and server (bench.py stop waits up to 180 s) before KILL.
+		printf '</array><key>WorkingDirectory</key><string>%s</string><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>240</integer>' "$H"
 		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>'
 		printf '<key>StandardOutPath</key><string>%s/out/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/out/logs/window-%s.log</string>' "$H" "$name" "$H" "$name"
 		printf '</dict></plist>\n'
@@ -70,22 +101,24 @@ if [ $detach = yes ]; then
 	exit
 fi
 
-# One lock for the machine, shared with the sibling repo: a window run from
-# any checkout or worktree must block every other GPU job.
-LOCK=$HOME/.mlx-serve/window.lock
 mkdir -p "$HOME/.mlx-serve"
 mkdir "$LOCK" 2>/dev/null || {
-	if [ -f "$LOCK/bench.py" ]; then
-		echo "another GPU job holds $LOCK: bench.py in the checkout with $(head -1 "$LOCK/bench.py"). Wait for it, or run python3 bench/bench.py stop there"
-	else
-		echo "another GPU job holds $LOCK: another window, a build, or a script that took the lock. If none runs, rm -r $LOCK"
-	fi
+	echo "another GPU job holds $LOCK: $(held_by)"
 	exit 1
 }
+# Who holds the lock, for bench.py stop run outside this window: it refuses
+# while this pid lives.
+printf '%s\n%s\n' $$ "$H" >"$LOCK/window"
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
+step=
 release() {
 	trap '' INT TERM HUP  # finish: an interrupted release would leave a step server running or the lock held
+	if [ -n "$step" ]; then
+		kill "$step" 2>/dev/null
+		wait "$step"
+	fi
 	python3 bench.py stop
+	rm -f "$LOCK/window"
 	rmdir "$LOCK"  # last, so no queued job starts beside this window's server
 }
 trap release EXIT
@@ -116,7 +149,14 @@ while [ $# -gt 0 ]; do
 	s=$1
 	shift
 	echo "$(date +%T) step $s"
-	if ! python3 bench.py step "$s"; then
+	# In the background, so a signal reaches the traps now, not when the
+	# step ends: sh defers a trap until its foreground child exits.
+	python3 bench.py step "$s" &
+	step=$!
+	wait "$step"
+	rc=$?
+	step=
+	if [ $rc -ne 0 ]; then
 		echo "$(date +%T) FAIL $s"
 		[ $# -eq 0 ] || echo "$(date +%T) window $name stopped; not run: $*"
 		exit 1

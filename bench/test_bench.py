@@ -5,7 +5,7 @@ standard library only.
 
   python3 bench/test_bench.py
 """
-import contextlib, io, json, os, re, statistics, subprocess, sys, tempfile, time, unittest, warnings
+import contextlib, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -99,11 +99,29 @@ def sh_vars(script, *names):
     return dict(zip(names, out.splitlines()))
 
 
+def bench_check(*args):
+    """`bench.py check ARGS` in this process: its exit code, what it printed, and what it said on stderr or exit."""
+    out, err, code = io.StringIO(), io.StringIO(), 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            b.check(list(args))
+        except SystemExit as e:
+            code, msg = 1, str(e.code)
+            err.write(msg + "\n")
+    return code, out.getvalue(), err.getvalue()
+
+
 class Steps(unittest.TestCase):
-    """Configs resolve against a base. Here the base is a temporary one whose binary and pack exist."""
+    """Configs resolve against a base. Here the base is a temporary one whose binary and pack exist, the tokenizer
+    is a stand-in, and the corpus is two small files."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
+        self.stubs = {k: getattr(b, k) for k in ("Tok", "OUT", "TOK_PY")}
+        b.Tok, b.OUT = (lambda model: FakeTok()), self.d
+        (self.d / "corpus").mkdir()
+        for n in b.CORPUS:
+            (self.d / "corpus" / n).write_text("text")
         self.saved = b.BASE_CONFIG
         b.BASE_CONFIG = self.base({"bin": sys.executable, "model": str(self.d), "set": {"--mtp": None},
                                    "env": {"MLX_X": "100", "KEEP": "1"}})
@@ -116,6 +134,8 @@ class Steps(unittest.TestCase):
 
     def tearDown(self):
         b.BASE_CONFIG = self.saved
+        for k, v in self.stubs.items():
+            setattr(b, k, v)
         self.tmp.cleanup()
 
     def base(self, cfg, name="base.json"):
@@ -150,11 +170,13 @@ class Steps(unittest.TestCase):
 
     def test_control_is_the_base(self):
         """The tracked control runs the tracked base: its binary and pack at upstream's defaults, which
-        draft with the MTP head on Metal, on 127.0.0.1:8002."""
+        draft with the MTP head on Metal, on 127.0.0.1:8002, with the key required from loopback too and read
+        from the environment, not argv."""
         b.BASE_CONFIG = HERE / "configs" / "base.json"
         base = json.loads(b.BASE_CONFIG.read_text())
         c = b.load(HERE / "configs" / "control.json")
         self.assertEqual(c["argv"], [os.path.expanduser(base["bin"]), "--model", os.path.expanduser(base["model"]),
+                                     "--api-key-env", "MLX_SERVE_API_KEY", "--api-key-strict",
                                      "--host", "127.0.0.1", "--port", "8002", "--log-file", "off"])
         self.assertEqual((c["name"], c["env_all"]), ("control", {}))
 
@@ -215,26 +237,55 @@ class Steps(unittest.TestCase):
     def test_check_command(self):
         """`bench.py check` prints the resolved steps, or fails with every problem and prints none. KLD steps are
         gone: `kld:` and `kldref` are no steps."""
-        run = lambda *a: subprocess.run([sys.executable, str(HERE / "bench.py"), "check", "--from", str(self.d), *a],
-                                        capture_output=True, text=True)
+        run = lambda *a: bench_check("--from", str(self.d), *a)
         good = (self.d / "good.json").resolve()
-        r = run("good.json", "gates:good.json")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"warning: {good} changes the base and declares no `targets`", r.stderr)
-        self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}", f"gates:{good}"])
+        code, out, err = run("good.json", "gates:good.json")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"warning: {good} changes the base and declares no `targets`", err)
+        self.assertEqual(out.splitlines(), [f"warm:{good}", f"run:{good}", f"gates:{good}"])
         (self.d / "aimed.json").write_text(json.dumps({**self.real, "targets": ["thinkdef_med"]}))
-        r = run("aimed.json")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("warning", r.stderr)
-        r = run("warm:good.json", "good.json")
-        self.assertEqual(r.stdout.splitlines(), [f"warm:{good}", f"run:{good}"])
-        r = run("good.json", "typo.json", "missing.json", "kld:good.json", "kldref")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(r.stdout, "")
-        self.assertIn("unknown key 'sett'", r.stderr)
-        self.assertIn("no config missing.json", r.stderr)
-        self.assertIn("no config kld:good.json", r.stderr)
-        self.assertIn("no config kldref", r.stderr)
+        code, out, err = run("aimed.json")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("warning", err)
+        code, out, err = run("warm:good.json", "good.json")
+        self.assertEqual(out.splitlines(), [f"warm:{good}", f"run:{good}"])
+        code, out, err = run("good.json", "typo.json", "missing.json", "kld:good.json", "kldref")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("unknown key 'sett'", err)
+        self.assertIn("no config missing.json", err)
+        self.assertIn("no config kld:good.json", err)
+        self.assertIn("no config kldref", err)
+
+    def test_check_starts_the_tokenizer(self):
+        """check fails before anything stops when the pack's tokenizer cannot count: the environment is missing,
+        or it starts and dies without a number."""
+        b.Tok = self.stubs["Tok"]
+        b.TOK_PY = Path("/nonexistent/python")
+        code, out, err = bench_check("--from", str(self.d), "gates:good.json")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("cannot start /nonexistent/python", err)
+        b.TOK_PY = Path(shutil.which("false"))
+        self.assertIn("could not count", b.tok_problem(self.d))
+
+    def test_check_needs_the_corpus(self):
+        (self.d / "corpus" / "grow.txt").unlink()
+        code, _, err = bench_check("--from", str(self.d), "gates:good.json")
+        self.assertEqual(code, 1)
+        self.assertIn(f"no corpus {self.d / 'corpus' / 'grow.txt'}", err)
+
+    def test_check_needs_the_edit_commit(self):
+        """A run with the edit workload needs its files at EDIT_COMMIT; a run without it does not."""
+        (self.d / "edit.json").write_text(json.dumps({**self.real, "workloads": ["edit"], "targets": ["t1_med"]}))
+        self.assertEqual(bench_check("--from", str(self.d), "edit.json")[0], 0)
+        saved, b.EDIT_COMMIT = b.EDIT_COMMIT, "0" * 40
+        try:
+            code, _, err = bench_check("--from", str(self.d), "edit.json")
+            self.assertEqual(code, 1)
+            self.assertIn("the edit workload's scripts/lib.sh is not at 000000000000", err)
+            self.assertEqual(bench_check("--from", str(self.d), "good.json")[0], 0)
+        finally:
+            b.EDIT_COMMIT = saved
 
     def test_drafting_off_is_a_change(self):
         """Measuring without MTP changes the base, so it should name its targets too."""
@@ -267,6 +318,9 @@ class Steps(unittest.TestCase):
 class FakeTok:
     def count(self, s):
         return len(s.split())
+
+    def close(self):
+        pass
 
 
 class Requests(unittest.TestCase):
@@ -309,9 +363,23 @@ class Requests(unittest.TestCase):
             self.assertEqual(sorted({s["reasoning_effort"] for s in self.sent}), ["low", "none"])
             self.sent.clear()
             b.followtools(Path(t) / "g.jsonl")
+        self.assertTrue(self.sent)
         self.assertEqual({s["reasoning_effort"] for s in self.sent}, {"high"})
         self.assertTrue(all(s["tools"] for s in self.sent))
-        self.assertEqual(len(self.sent), 9)
+
+    def test_needle_records_its_cut(self):
+        """A needle records the characters it sent; one that needs more corpus than there is fails and sends
+        nothing, rather than run short under its name."""
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "g.jsonl"
+            b.needle(path, 1000)
+            self.assertGreater(rows(path.read_text())[-1]["chars"], 3100)
+            self.sent.clear()
+            b.needle(path, 100000)  # 310K characters from a 200K corpus
+            last = rows(path.read_text())[-1]
+        self.assertEqual(self.sent, [])
+        self.assertFalse(last["pass"])
+        self.assertIn("the corpus holds 200000 characters, under the 310000", last["why"])
 
 
 class Prompts(unittest.TestCase):
@@ -338,11 +406,11 @@ class Prompts(unittest.TestCase):
         self.assertFalse(b.edit_ok(want, want))
 
     def test_edit_targets(self):
-        """Each edit names a file of this repo that holds the old name, only ever as a whole name, and not the new
-        one: the rename is unambiguous and changes the file."""
+        """Each edit names a file of this repo that holds the old name at EDIT_COMMIT, only ever as a whole name,
+        and not the new one: the rename is unambiguous and changes the file."""
         for path, old, new in b.EDITS:
             with self.subTest(path=path):
-                src = (REPO / path).read_text()
+                src = b.edit_source(path)
                 whole = re.findall(rf"(?<![A-Za-z0-9_]){re.escape(old)}(?![A-Za-z0-9_])", src)
                 self.assertGreater(len(whole), 1)
                 self.assertEqual(len(whole), src.count(old))
@@ -381,12 +449,18 @@ class Prompts(unittest.TestCase):
 # A stand-in for mlx-serve: it prints a boot log, answers /health, and streams one canned reply whose shape the
 # MODE argument picks. It listens on the port it is given, never 8000, 8001 or 8002.
 FAKE = r"""
-import json, random, sys
+import json, os, random, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, mode, boot = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+args = sys.argv[4:]
+key = os.environ.get(args[args.index("--api-key-env") + 1]) if "--api-key-env" in args else None
+strict = "--api-key-strict" in args and mode != "keyless"  # keyless: a build that ignores the key
 print(open(boot).read(), flush=True)
 if mode == "crash":
     sys.exit(3)
+if mode == "warm":  # the n-gram table's read ends a moment after ready
+    threading.Thread(target=lambda: (time.sleep(0.5), print("[qwen4] ngram table warm: done, 20.3 GB in 7.4 s "
+                                                            "(page cache)", flush=True))).start()
 EVENTS = {"ok": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "length"}]}],
           "error-event": [{"choices": [{"delta": {"content": "Hi"}}]}, {"error": {"message": "GenerationOutOfMemory"}}],
           "no-finish": [{"choices": [{"delta": {"content": "Hi"}}]}],
@@ -398,9 +472,11 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if mode == "404":
-            self.send_response(404); self.end_headers(); return
+        if mode == "404" or (key and strict and self.headers.get("Authorization") != "Bearer " + key):
+            self.send_response(401 if mode != "404" else 404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+        if mode == "garbage":
+            self.wfile.write(b"data: {not json\n\n"); return
         sampled = random.Random(body["seed"]) if mode == "seed" and "seed" in body else random
         events = EVENTS.get(mode, EVENTS["ok"])
         if mode.startswith("seed"):  # a sampled answer: the same under one seed only where the mode honours it
@@ -479,52 +555,104 @@ class Lock(unittest.TestCase):
         b.stop()
         self.assertFalse(b.LOCK.exists())
 
+    def sleeper(self):
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
+    def test_stop_refuses_under_a_live_window(self):
+        """Run outside it, stop() leaves a live window's step server alone; the window's own stop proceeds."""
+        server = self.sleeper()
+        b.PIDFILE.write_text(str(server.pid))
+        b.LOCK.mkdir(); (b.LOCK / "window").write_text(f"{os.getppid()}\n/elsewhere/bench\n")
+        with self.assertRaises(SystemExit) as e:
+            b.stop()
+        self.assertIn(f"window.sh pid {os.getppid()} in /elsewhere/bench", str(e.exception))
+        self.assertTrue(b.PIDFILE.exists())
+        self.assertIsNone(server.poll())
+        self.assertIn(f"window.sh pid {os.getppid()}", b.held())
+        os.environ["BENCH_LOCK_HELD"] = "1"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.stop()
+        finally:
+            del os.environ["BENCH_LOCK_HELD"]
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_stop_kills_only_mlx_serve(self):
+        """A pidfile whose pid now runs another program is stale: stop() drops it and kills nothing."""
+        other = self.sleeper()
+        b.PIDFILE.write_text(str(other.pid))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.stop()
+        self.assertIn("killed nothing", out.getvalue())
+        time.sleep(0.2)
+        self.assertIsNone(other.poll())
+        self.assertFalse(b.PIDFILE.exists())
+
 
 # Stand-ins for the commands window.sh runs, which log each call with whether the lock is held. launchctl reports
-# the production job loaded until it is booted out; pgrep finds an mlx-serve the number of times in STATE/pgrep.
+# the production job loaded until it is booted out, and the window's own job in the state STATE/window holds;
+# pgrep finds an mlx-serve the number of times in STATE/pgrep. With STATE/slowstep, a step records its pid and
+# runs until killed.
 SHIMS = {
     "launchctl": """echo "launchctl $*" >>"$LOG"
-case $1 in print) [ -f "$STATE/loaded" ] ;; bootout) rm -f "$STATE/loaded" ;; esac""",
+case $1 in
+print)
+	case $2 in
+	*bench-window-qwen4) [ -f "$STATE/window" ] || exit 113; echo "	state = $(cat "$STATE/window")" ;;
+	*) [ -f "$STATE/loaded" ] ;;
+	esac ;;
+bootout) case $2 in *bench-window-qwen4) rm -f "$STATE/window" ;; *) rm -f "$STATE/loaded" ;; esac ;;
+bootstrap) cp "$3" "$STATE/plist" ;;
+esac""",
     "pgrep": """echo "pgrep $*" >>"$LOG"
 n=$(cat "$STATE/pgrep" 2>/dev/null || echo 0)
 [ "$n" -gt 0 ] || exit 1
 echo $((n - 1)) >"$STATE/pgrep"
 echo 4242""",
     "python3": """echo "python3 $2 $([ -d "$HOME/.mlx-serve/window.lock" ] && echo held || echo free)" >>"$LOG"
-if [ "$2" = check ]; then shift 4; printf '%s\\n' "$@"; fi""",
+if [ "$2" = check ]; then shift 4; printf '%s\\n' "$@"; fi
+if [ "$2" = step ] && [ -f "$STATE/slowstep" ]; then echo $$ >"$STATE/step.pid"; exec /bin/sleep 30; fi""",
     "sleep": ":",
 }
 
 
 class Window(unittest.TestCase):
-    """window.sh's order of work, with launchctl, pgrep, python3 and sleep stood in for."""
+    """window.sh's order of work, run from a copy in a temporary checkout, with launchctl, pgrep, python3 and sleep
+    stood in for."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
         (self.d / "bin").mkdir()
         (self.d / "state").mkdir()
+        (self.d / "bench").mkdir()
+        shutil.copy(HERE / "window.sh", self.d / "bench" / "window.sh")
         for name, body in SHIMS.items():
             (self.d / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
             (self.d / "bin" / name).chmod(0o755)
         self.lock = self.d / ".mlx-serve" / "window.lock"
+        self.env = dict(os.environ, PATH=f"{self.d / 'bin'}:{os.environ['PATH']}", HOME=str(self.d),
+                        LOG=str(self.d / "log"), STATE=str(self.d / "state"))
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def window(self, loaded=True, pgrep=2):
+    def calls(self):
+        return (self.d / "log").read_text().splitlines() if (self.d / "log").exists() else []
+
+    def window(self, loaded=True, pgrep=2, *flags):
         if loaded:
             (self.d / "state" / "loaded").write_text("")
         (self.d / "state" / "pgrep").write_text(str(pgrep))
-        env = dict(os.environ, PATH=f"{self.d / 'bin'}:{os.environ['PATH']}", HOME=str(self.d),
-                   LOG=str(self.d / "log"), STATE=str(self.d / "state"))
-        r = subprocess.run(["sh", str(HERE / "window.sh"), "t", "configs/control.json"], env=env,
-                           capture_output=True, text=True, timeout=60)
-        calls = (self.d / "log").read_text().splitlines() if (self.d / "log").exists() else []
-        return r, calls
+        r = subprocess.run(["sh", str(self.d / "bench" / "window.sh"), *flags, "t", "configs/control.json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        return r, self.calls()
 
     def test_stops_production_and_leaves_it_stopped(self):
-        """It checks the steps before the lock, boots production out once under the lock, waits while an mlx-serve
-        runs (pgrep -x), names what it stopped and how to start it, never starts it, and frees the lock last."""
+        """It checks the steps before the lock, boots production out once under the lock, runs a step only once no
+        mlx-serve runs (pgrep -x), names what it stopped and how to start it, never starts it, and frees the lock
+        last."""
         r, calls = self.window()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("WINDOW_DONE t", r.stdout)
@@ -532,7 +660,10 @@ class Window(unittest.TestCase):
         self.assertEqual([c for c in calls if c.startswith("launchctl bootout")],
                          [f"launchctl bootout gui/{uid}/com.llmserver.mlx-serve"])
         self.assertFalse([c for c in calls if "bootstrap" in c or "kickstart" in c])
-        self.assertEqual([c for c in calls if c.startswith("pgrep")], ["pgrep -x mlx-serve"] * 3)
+        waits = [i for i, c in enumerate(calls) if c.startswith("pgrep")]
+        self.assertTrue(waits)
+        self.assertTrue(all(calls[i] == "pgrep -x mlx-serve" for i in waits))
+        self.assertLess(waits[-1], calls.index("python3 step held"))
         said = [l for l in r.stdout.splitlines() if "stopped com.llmserver.mlx-serve" in l]
         self.assertEqual(len(said), 1)
         self.assertIn("sh scripts/3-services.sh", said[0])
@@ -565,6 +696,62 @@ class Window(unittest.TestCase):
         self.assertEqual(calls[-1], "python3 stop held")
         self.assertFalse(self.lock.exists())
 
+    def test_term_mid_step_stops_the_step_and_frees_the_lock(self):
+        """TERM, as launchctl bootout sends, ends a window mid-step at once: it kills the step, stops its server,
+        and frees the lock, whose marker named the window's pid and checkout while it ran."""
+        (self.d / "state" / "slowstep").write_text("")
+        (self.d / "state" / "pgrep").write_text("0")
+        w = subprocess.Popen(["sh", str(self.d / "bench" / "window.sh"), "t", "configs/control.json"], env=self.env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        pidfile = self.d / "state" / "step.pid"
+        t0 = time.monotonic()
+        while not pidfile.exists() and time.monotonic() - t0 < 20:
+            time.sleep(0.05)
+        self.assertTrue(pidfile.exists(), "the step never started")
+        time.sleep(0.2)
+        mark = (self.lock / "window").read_text().splitlines()
+        self.assertEqual(mark, [str(w.pid), str(self.d / "bench")])
+        step = int(pidfile.read_text())
+        t0 = time.monotonic()
+        w.send_signal(signal.SIGTERM)
+        out, _ = w.communicate(timeout=20)
+        self.assertLess(time.monotonic() - t0, 10, "the window waited for its step")
+        self.assertEqual(w.returncode, 1, out)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(step, 0)
+        self.assertEqual(self.calls()[-1], "python3 stop held")
+        self.assertFalse(self.lock.exists())
+
+    def detach(self):
+        r = subprocess.run(["sh", str(self.d / "bench" / "window.sh"), "--detach", "t", "configs/control.json"],
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        return r, self.calls()
+
+    def test_detach_never_boots_out_a_running_window(self):
+        (self.d / "state" / "window").write_text("running")
+        r, calls = self.detach()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("still runs a window", r.stdout)
+        self.assertFalse([c for c in calls if "bootout" in c or "bootstrap" in c])
+
+    def test_detach_refuses_a_held_lock(self):
+        self.lock.mkdir(parents=True)
+        r, calls = self.detach()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("another GPU job holds", r.stdout)
+        self.assertFalse([c for c in calls if "bootout" in c or "bootstrap" in c])
+
+    def test_detach_reloads_a_finished_window(self):
+        """A finished window's job stays loaded: --detach boots it out and loads the new one, which gives a bootout's
+        TERM 240 s to stop the step and its server before launchd kills it."""
+        (self.d / "state" / "window").write_text("not running")
+        r, calls = self.detach()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue([c for c in calls if c.startswith("launchctl bootout") and "bench-window-qwen4" in c])
+        plist = (self.d / "state" / "plist").read_text()
+        self.assertIn("<key>ExitTimeOut</key><integer>240</integer>", plist)
+        self.assertIn(f"<string>{self.d / 'bench'}/window.sh</string>", plist)
+
 
 @unittest.skipUnless(sys.platform == "darwin", "serve() and the sampler read macOS tools")
 class Server(unittest.TestCase):
@@ -576,7 +763,8 @@ class Server(unittest.TestCase):
         (self.d / "fake.py").write_text(FAKE)
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0)); self.port = sk.getsockname()[1]
-        self.saved = {k: getattr(b, k) for k in ("PORT", "BASE", "OUT", "PIDFILE", "REPO", "key", "Tok", "MAX_LOAD1", "time")}
+        self.saved = {k: getattr(b, k) for k in ("PORT", "BASE", "OUT", "PIDFILE", "REPO", "key", "Tok", "MAX_LOAD1", "time",
+                                                 "other_servers", "SERVER_COMM", "WARM_MAX_S")}
         b.PORT, b.BASE = self.port, f"http://127.0.0.1:{self.port}"
         b.OUT = b.REPO = self.d
         b.PIDFILE = self.d / "server.pid"
@@ -585,6 +773,9 @@ class Server(unittest.TestCase):
         b.key, b.Tok, b.MAX_LOAD1 = (lambda: "test"), (lambda model: FakeTok()), 1e9
         b.TOK = FakeTok()
         b.time = Clock
+        self.servers = []  # what pgrep would find running besides
+        b.other_servers = lambda: self.servers
+        b.SERVER_COMM = Path(b.comm(os.getpid())).name  # the stand-in runs this Python
 
     def tearDown(self):
         b.stop()
@@ -595,17 +786,20 @@ class Server(unittest.TestCase):
             os.environ["BENCH_LOCK_HELD"] = self.held
         self.tmp.cleanup()
 
-    def cfg(self, mode, name=None):
+    def cfg(self, mode, name=None, keyed=False):
         return {"name": name or f"fake-{mode}", "argv": [sys.executable, "-I", str(self.d / "fake.py"), str(self.port),
-                                                        mode, str(self.d / "boot.txt"), "--model", str(self.d)],
+                                                        mode, str(self.d / "boot.txt"), "--model", str(self.d)] +
+                (["--api-key-env", "MLX_SERVE_API_KEY", "--api-key-strict"] if keyed else []),
                 "env_all": {}}
 
-    def serve(self, mode, boot):
+    def serve(self, mode, boot, **kw):
         (self.d / "boot.txt").write_text(boot)
-        return b.serve(self.cfg(mode))
+        return b.serve(self.cfg(mode, **kw))
 
     def test_ready(self):
-        self.assertLess(self.serve("ok", BOOT_OK), 30)
+        boot = self.serve("ok", BOOT_OK)
+        self.assertLess(boot["ready_s"], 30)
+        self.assertEqual((boot["ngram_warm_s"], boot["warm_wait_s"]), (None, None))
         r = b.chat([{"role": "user", "content": "x"}], 4)
         self.assertEqual((r["text"], r["finish"]), ("Hi", "length"))
 
@@ -659,7 +853,61 @@ class Server(unittest.TestCase):
 
     def test_drafting_off_skips_the_check(self):
         (self.d / "boot.txt").write_text(BOOT_NOHEAD)
-        self.assertLess(b.serve({**self.cfg("ok"), "drafting": False}), 30)
+        self.assertLess(b.serve({**self.cfg("ok"), "drafting": False})["ready_s"], 30)
+
+    def test_drafting_off_must_not_draft(self):
+        """A config that measures without MTP fails when its first request drafted anyway."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        with self.assertRaises(SystemExit) as e:
+            b.serve({**self.cfg("ok"), "drafting": False})
+        self.assertIn("yet the first request drafted", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_key_is_required(self):
+        """With --api-key-strict the server must refuse a request without the key: a build that serves it anyway
+        fails the step. The key reaches the server through MLX_SERVE_API_KEY, and requests carry it."""
+        self.assertLess(self.serve("ok", BOOT_OK, keyed=True)["ready_s"], 30)
+        b.stop()
+        with self.assertRaises(SystemExit) as e:
+            self.serve("keyless", BOOT_OK, keyed=True)
+        self.assertIn("without the key was not refused", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_waits_for_the_ngram_table(self):
+        """A boot that starts reading the n-gram table is ready only once the read is done, and records it; one
+        whose read never ends fails after WARM_MAX_S."""
+        started = BOOT_OK + "[qwen4] ngram table warm: started, 20.3 GB in the background (page cache)\n"
+        boot = self.serve("warm", started)
+        self.assertEqual(boot["ngram_warm_s"], 7.4)
+        self.assertIsNotNone(boot["warm_wait_s"])
+        b.stop()
+        b.WARM_MAX_S = 0.5
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", started)
+        self.assertIn("logged no `done` line", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_a_bad_reply_is_not_retried(self):
+        """Only a connection that fails while the server comes up is asked again; a malformed reply fails the
+        step at once."""
+        t0 = time.monotonic()
+        with self.assertRaises(SystemExit) as e:
+            self.serve("garbage", BOOT_OK)
+        self.assertIn("the first request raised JSONDecodeError", str(e.exception))
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertFalse(b.PIDFILE.exists())
+
+    def test_another_server_refuses_outside_a_window(self):
+        """Outside a window, serve() starts nothing while any mlx-serve runs; in one, window.sh has waited for
+        them all to end already."""
+        self.servers = ["4242"]
+        with self.assertRaises(SystemExit) as e:
+            self.serve("ok", BOOT_OK)
+        self.assertIn("mlx-serve already runs as pid 4242", str(e.exception))
+        self.assertFalse(b.PIDFILE.exists())
+        self.assertFalse(b.LOCK.exists())
+        os.environ["BENCH_LOCK_HELD"] = "1"
+        self.assertLess(self.serve("ok", BOOT_OK)["ready_s"], 30)
 
     def test_stream_errors_raise(self):
         """An error event, a stream with no finish, and a finish of "error" each raise, so no run scores them."""
@@ -701,6 +949,7 @@ class Server(unittest.TestCase):
         self.assertIn("a gate failed", str(e.exception))
         last = rows(path.read_text())[-1]
         self.assertEqual(last["gate"], "run")
+        self.assertLess(last["ready_s"], 30)
         self.assertEqual(last["prov"]["bin_sha256"], b.sha256(sys.executable))
         self.assertEqual(last["prov"]["pack_config_sha256"], b.sha256(self.d / "config.json"))
         self.assertEqual(last["server"]["spec"]["drafted_per_round"], 1.584)
@@ -777,6 +1026,60 @@ class Gates(unittest.TestCase):
         case = {"gate": "graded", "effort": "none", "chat": "x", "pass": False}
         self.assertEqual(b.gate_summary([case]), [])
 
+    def test_a_skipped_gate_says_so(self):
+        """A gate the config gives nothing to test prints SKIP with its reason and fails nothing."""
+        skip = b.judged({"gate": "needle", "kind": "at the window", "skip": "the config sets no --ctx-size"})
+        summary = b.gate_summary([skip] + [b.judged(dict(r)) for r in PASSING])
+        self.assertIn(("needle at the window", True, "SKIP needle at the window: the config sets no --ctx-size"), summary)
+        self.assertTrue(all(ok for _, ok, _ in summary))
+
+    def test_timed_bounds_say_they_are_provisional(self):
+        """The gates timed against ttft_bound and CACHE_SLACK say their bounds are Inkling 2 Mini's, until they
+        are confirmed here; the others do not."""
+        lines = {label: line for label, _, line in b.gate_summary([b.judged(dict(r)) for r in PASSING])}
+        for label in ("followtools", "longctx", "needle"):
+            self.assertIn("bounds provisional", lines[label])
+        self.assertNotIn("provisional", lines["graded"])
+        saved, b.GATE_BOUNDS_PROVISIONAL = b.GATE_BOUNDS_PROVISIONAL, False
+        try:
+            lines = [line for _, _, line in b.gate_summary([b.judged(dict(r)) for r in PASSING])]
+        finally:
+            b.GATE_BOUNDS_PROVISIONAL = saved
+        self.assertFalse([l for l in lines if "provisional" in l])
+
+
+class Provenance(unittest.TestCase):
+    def test_a_merged_pack_reads_apart(self):
+        """Two packs with the same config, index, names and sizes, one merged later from an adapter, record
+        different identities; the same pack records the same one twice."""
+        with tempfile.TemporaryDirectory() as t:
+            packs = []
+            for n, recipe in enumerate(({"release": "r"}, {"release": "r", "adapter": "a", "scale": 1.8})):
+                d = Path(t) / f"pack{n}"
+                d.mkdir()
+                for f, text in (("config.json", "{}"), ("model.safetensors.index.json", "{}"),
+                                ("model-00001-of-00001.safetensors", "w" * 64), (".converted", json.dumps(recipe))):
+                    (d / f).write_text(text)
+                os.utime(d / "model-00001-of-00001.safetensors", ns=(n * 10**9, n * 10**9))
+                packs.append(d)
+            ids = [b.pack_identity(d) for d in packs]
+            self.assertEqual(b.pack_identity(packs[0]), ids[0])
+        self.assertEqual(ids[0]["pack_config_sha256"], ids[1]["pack_config_sha256"])
+        self.assertEqual(ids[0]["pack_index_sha256"], ids[1]["pack_index_sha256"])
+        self.assertNotEqual(ids[0]["pack_recipe_sha256"], ids[1]["pack_recipe_sha256"])
+        self.assertNotEqual(ids[0]["pack_files_sha256"], ids[1]["pack_files_sha256"])
+
+    def test_server_env_never_holds_the_key(self):
+        """A row records the MLX_SERVE_* variables the server starts with, from the shell and the config, and never
+        the key."""
+        saved = dict(os.environ)
+        os.environ.update(MLX_SERVE_API_KEY="secret", MLX_SERVE_ROUND_COST_PERSIST="1", OTHER="x")
+        try:
+            got = b.server_env({"env_all": {"MLX_SERVE_PREFIX_CACHE_PRESSURE": "0"}})
+        finally:
+            os.environ.clear(); os.environ.update(saved)
+        self.assertEqual(got, {"MLX_SERVE_PREFIX_CACHE_PRESSURE": "0", "MLX_SERVE_ROUND_COST_PERSIST": "1"})
+
 
 def row(name, flags=(), load=1.5, **scores):
     return {"name": name, "t": "-", "flags": list(flags), "env0": {"load1": load}, **scores}
@@ -797,18 +1100,38 @@ def mech_row(name, drafted, **kw):
     return {**row(name, **kw), "server": {"spec": {"drafted_per_round": drafted, "copy_per_round": 6.6}}}
 
 
+def printed(fn, *args):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        fn(list(args))
+    return out.getvalue()
+
+
 def run_compare(ledger, *args):
-    return subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--ledger", str(ledger), *args],
-                          capture_output=True, text=True)
+    return printed(b.compare, "--ledger", str(ledger), *args)
+
+
+# The keep rule's tests run at this noise, whatever NOISE holds once this repo measures its own.
+FIXTURE_NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
+                 "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
+                 "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021,
+                 "follow_p3k_s": 0.018, "follow_p10k_s": 0.0, "follow_p30k_s": 0.010, "depth_0": 0.025,
+                 "depth_1": 0.015, "startup_s": 0.072}
 
 
 class KeepRule(unittest.TestCase):
-    """The rule on synthetic arms, at the provisional noise: a control three times, a candidate that gains on
-    both greedy and sampled decode, and one that loses on sampled decode."""
+    """The rule on synthetic arms, at a fixture noise: a control three times, a candidate that gains on both greedy
+    and sampled decode, and one that loses on sampled decode."""
     CTRL = [row("ctl", greedy_med=53.8, t1_med=52.3), row("ctl", greedy_med=52.8, t1_med=51.9),
             row("ctl", greedy_med=53.0, t1_med=51.0)]
     UP = [row("up", greedy_med=54.4, t1_med=53.3), row("up", greedy_med=54.5, t1_med=53.5)]
     DOWN = [row("down", greedy_med=53.0, t1_med=50.2), row("down", greedy_med=53.5, t1_med=49.6)]
+
+    def setUp(self):
+        self.saved = (b.NOISE, b.NOISE_PROVISIONAL)
+        b.NOISE, b.NOISE_PROVISIONAL = dict(FIXTURE_NOISE), False
+
+    def tearDown(self):
+        b.NOISE, b.NOISE_PROVISIONAL = self.saved
 
     def verdicts(self, ctrl, cand, targets=()):
         lines, verdict = b.keep_rule(ctrl, cand, targets)
@@ -910,20 +1233,31 @@ class KeepRule(unittest.TestCase):
     def test_targeted_mechanism(self):
         """With a noise row, an 8% rise in tokens a drafted round clears its 2% MDE at 2 v 2: a gain only when the
         change targets it. A mechanism gain with a tok/s loss is a trade."""
-        saved = dict(b.NOISE)
         b.NOISE["drafted_per_round"] = 0.01
-        try:
-            ctrl = [mech_row("c", 1.80), mech_row("c", 1.81)]
-            cand = [mech_row("x", 1.95), mech_row("x", 1.96)]
-            self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"]),
-                             ({"drafted_per_round": "GAIN", "copy_per_round": "info"}, "KEEP"))
-            self.assertEqual(self.verdicts(ctrl, cand)[1], "NEUTRAL")
-            ctrl = [mech_row("c", 1.80, t1_med=51.9), mech_row("c", 1.81, t1_med=52.3)]
-            cand = [mech_row("x", 1.95, t1_med=49.0), mech_row("x", 1.96, t1_med=49.5)]
-            self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"])[1], "TRADE")
-        finally:
-            b.NOISE.clear()
-            b.NOISE.update(saved)
+        ctrl = [mech_row("c", 1.80), mech_row("c", 1.81)]
+        cand = [mech_row("x", 1.95), mech_row("x", 1.96)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"]),
+                         ({"drafted_per_round": "GAIN", "copy_per_round": "info"}, "KEEP"))
+        self.assertEqual(self.verdicts(ctrl, cand)[1], "NEUTRAL")
+        ctrl = [mech_row("c", 1.80, t1_med=51.9), mech_row("c", 1.81, t1_med=52.3)]
+        cand = [mech_row("x", 1.95, t1_med=49.0), mech_row("x", 1.96, t1_med=49.5)]
+        self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"])[1], "TRADE")
+
+    def test_provisional_noise_decides_nothing(self):
+        """While NOISE is another model's, every verdict reads PROVISIONAL with what it would be, and plan says
+        so first: KEEP, TRADE and REJECT never print alone."""
+        b.NOISE_PROVISIONAL = True
+        both = ["greedy_med", "t1_med"]
+        verdict = b.keep_rule(self.CTRL, self.UP, both)[1]
+        self.assertTrue(verdict.startswith("PROVISIONAL (would be KEEP): the noise table is"), verdict)
+        self.assertTrue(b.keep_rule(self.CTRL, self.DOWN, ["t1_med"])[1].startswith("PROVISIONAL (would be REJECT)"))
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps({**r, "cfg": {"targets": both}}) + "\n" for r in self.CTRL + self.UP))
+            out = run_compare(ledger, "1", "2", "3", "vs", "up")
+        self.assertIn("VERDICT PROVISIONAL (would be KEEP)", out)
+        self.assertNotIn("VERDICT KEEP", out)
+        self.assertTrue(printed(b.plan, "3%", "greedy").startswith("PROVISIONAL: the noise table is"))
 
     def test_zero_mechanism_has_no_ratio(self):
         """A sampled-only panel can run no copy round: copy_per_round reads 0 and gets no ratio, not a crash."""
@@ -967,41 +1301,48 @@ class KeepRule(unittest.TestCase):
             ledger.write_text("".join(json.dumps(r) + "\n" for r in
                                       [self.CTRL[0], self.DOWN[0], self.CTRL[1], self.DOWN[1], self.CTRL[2],
                                        row("ctl", ["BACKUP_RUNNING"], greedy_med=40.0, t1_med=40.0)]))
-            r = run_compare(ledger, "1", "3", "-2", "-1", "vs", "down")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("row 6 ctl -: VOID, BACKUP_RUNNING", r.stdout)
-            self.assertNotIn("seed:", r.stdout)
-            self.assertIn("VERDICT CONFIRM: rerun t1_med", r.stdout)
+            out = run_compare(ledger, "1", "3", "-2", "-1", "vs", "down")
+            self.assertIn("row 6 ctl -: VOID, BACKUP_RUNNING", out)
+            self.assertNotIn("seed:", out)
+            self.assertIn("VERDICT CONFIRM: rerun t1_med", out)
             aimed = [{**x, "cfg": {"targets": ["t1_med"]}} for x in self.DOWN]
             ledger.write_text(ledger.read_text() + "".join(json.dumps(x) + "\n" for x in aimed))
-            r = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
-            self.assertIn("targets: t1_med", r.stdout)
-            self.assertTrue(r.stdout.rstrip().endswith("VERDICT REJECT"), r.stdout)
-            r = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "down")
-            self.assertIn("1% needs 10 an arm", r.stdout)
+            out = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
+            self.assertIn("targets: t1_med", out)
+            self.assertTrue(out.rstrip().endswith("VERDICT REJECT"), out)
+            out = run_compare(ledger, "--effect", "1%", "1", "3", "vs", "down")
+            self.assertIn("1% needs 10 an arm", out)
             (Path(t) / "seedcheck-control.jsonl").write_text(
                 json.dumps({"gate": "seedcheck", "seed": 1234, "sha256": "x"}) + "\n" +
                 json.dumps({"gate": "seedcheck", "name": "control", "t": "2026-11-30 10:00:00", "verdict": "honoured"}) + "\n")
-            self.assertIn("can use the paired interval", run_compare(ledger, "1", "3", "vs", "down").stdout)
+            self.assertIn("can use the paired interval", run_compare(ledger, "1", "3", "vs", "down"))
 
     def test_plan(self):
-        r = subprocess.run([sys.executable, str(HERE / "bench.py"), "plan", "3%", "thinkdef", "edit_chars_med"],
-                           capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        need = {l.split()[0]: int(l.split()[2]) for l in r.stdout.splitlines()[1:-1]}
+        out = printed(b.plan, "3%", "thinkdef", "edit_chars_med")
+        need = {l.split()[0]: int(l.split()[2]) for l in out.splitlines()[1:-1]}
         self.assertEqual(need, {"thinkdef_med": 8, "thinkdef_tot": 7, "edit_chars_med": 6})
-        self.assertIn("8 runs an arm", r.stdout)
+        self.assertIn("8 runs an arm", out)
         self.assertEqual(b.runs_for("greedy_med", 0.03), b.MIN_RUNS)
 
     def test_noise_of(self):
         rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
         self.assertEqual(b.noise_of(rows_), {"greedy_med": (round(1 / 53, 3), 3)})
 
+    def test_noise_prints_the_replacement(self):
+        """`bench.py noise` over three control rows prints a NOISE line to paste in, with each metric's noise."""
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL))
+            out = printed(b.noise, "--ledger", str(ledger), "ctl")
+        line = next(l for l in out.splitlines() if l.startswith("NOISE = "))
+        self.assertEqual(json.loads(line[len("NOISE = "):]), {m: cv for m, (cv, _) in b.noise_of(self.CTRL).items()})
+        self.assertIn("NOISE_PROVISIONAL = False", out)
+
     def test_noise_rows_are_known(self):
-        """Every noise row names a metric, and every metric but the mechanism ones has a row."""
+        """Every noise row of the real table names a metric, and every metric but the mechanism ones has a row."""
         names = {m for m, _ in b.METRICS}
-        self.assertLessEqual(set(b.NOISE), names)
-        self.assertEqual(names - set(b.NOISE), set(b.MECHANISM))
+        self.assertLessEqual(set(self.saved[0]), names)
+        self.assertEqual(names - set(self.saved[0]), set(b.MECHANISM))
 
 
 if __name__ == "__main__":

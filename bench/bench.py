@@ -21,14 +21,15 @@ only. Run it inside bench/window.sh, which stops any production server first and
 
 A CONFIG is a JSON file that names only what the candidate changes (KEYS lists them) from the base setup in
 configs/base.json: the stock build, the 8-bit pack and upstream's defaults with MTP on. configs/control.json, {},
-is the base. The server runs on 127.0.0.1:8002. The key from the key file goes into the child's environment and a
-header, and is never printed.
+is the base. The server runs on 127.0.0.1:8002 and requires the key on every request, loopback included
+(--api-key-env MLX_SERVE_API_KEY --api-key-strict). The key from the key file goes into the child's environment
+and a header, and is never printed.
 
 Tokens are recounted from the streamed text with the pack's own tokenizer, because mlx-serve's completion_tokens
 varies up to 2x for the same text. decode = tokens after the first / time after the first.
 """
-import hashlib, json, math, os, random, re, signal, statistics, string, subprocess, sys, threading, time
-import urllib.error, urllib.request
+import hashlib, http.client, json, math, os, random, re, signal, socket, statistics, string, subprocess, sys
+import threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,7 @@ LEDGER = OUT / "ledger.jsonl"
 PORT = 8002  # the sibling inkling-2-mini-m1-max harness uses 8001
 BASE = f"http://127.0.0.1:{PORT}"
 MODEL = "qwen4"  # mlx-serve serves its one model under any name
+SERVER_COMM = "mlx-serve"  # what `ps -o comm=` ends with for a server stop() may kill
 
 GREEDY = [
     "Write a Python implementation of an LRU cache with O(1) get and put, with docstrings and tests.",
@@ -58,6 +60,8 @@ GREEDY = [
 EDITS = [("scripts/lib.sh", "stop_job", "halt_job"),
          ("scripts/fetch.sh", "size_of", "file_size"),
          ("scripts/check-public.sh", "search", "scan")]
+# The commit the edit workload reads its files at, so a change to them leaves the prompts alone: main after #1.
+EDIT_COMMIT = "5c73812be0531615acb3440dafec2c2b264ce83b"
 # A request's reasoning_effort as mlx-serve 26.12.1 renders it into Qwen4's template (src/host/chat/effort.zig,
 # qwen4EffortFor; src/host/chat/reasoning/request.zig, reasoningEffortFromWord): "none" turns thinking off, the
 # template's `off`; "low" and "minimal" are `low`; "xhigh", "max" and "ultra" are `xhigh`; any other word, "medium"
@@ -104,6 +108,11 @@ STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedchec
 # The method's bounds (bench/README.md, "The method").
 MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
 LOAD_WAIT_S = 600    # ...after waiting this long for it to fall
+# The n-gram table's background read: after the first reply, a step waits for its `done` line this long at most.
+WARM_MAX_S = 600
+# CACHE_SLACK and ttft_bound are the sibling repo's, set on Inkling 2 Mini: the lines of the gates that use them say
+# so until runs here confirm them.
+GATE_BOUNDS_PROVISIONAL = True
 CACHE_SLACK = 64     # a follow-up reuses its whole previous prompt but for this many tokens
 COLD_CACHED = 64     # a cold prompt reuses at most this many tokens (the chat template's opening)
 ODD_N = 20           # sampled answers the odd gate reads inside `gates`
@@ -140,11 +149,22 @@ def key():
     return KEYFILE.read_text().splitlines()[0].strip()
 
 
+CORPUS = ("gate.txt", "grow.txt")
+
+
 def corpus(name="gate.txt"):
     p = OUT / "corpus" / name
     if not p.exists():
-        sys.exit(f"no corpus {p.relative_to(REPO)}: run python3 bench/corpus.py")
+        sys.exit(f"no corpus {p}: run python3 bench/corpus.py")
     return p.read_text()
+
+
+def edit_source(path):
+    """A file of this repo as the edit workload reads it: at EDIT_COMMIT, not as it stands."""
+    r = subprocess.run(["git", "-C", str(REPO), "show", f"{EDIT_COMMIT}:{path}"], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"the edit workload cannot read {path} at {EDIT_COMMIT[:12]}: {r.stderr.strip()}")
+    return r.stdout
 
 
 def nonce():
@@ -312,6 +332,30 @@ class Tok:
             self.p.stdin.write(json.dumps(s) + "\n"); self.p.stdin.flush()
             return int(self.p.stdout.readline())
 
+    def close(self):
+        for f in (self.p.stdin, self.p.stdout):
+            try:
+                f.close()
+            except OSError:  # a child that died leaves a broken pipe to flush
+                pass
+        self.p.wait()
+
+
+def tok_problem(model_dir):
+    """Why the pack's tokenizer cannot count in the tokenizer's environment, or None when it counts a string."""
+    try:
+        t = Tok(model_dir)
+    except OSError as e:
+        return f"cannot start {TOK_PY}: {e}; make it as bench/README.md says"
+    try:
+        n = t.count("Hello, world.")
+        return None if n > 0 else f"the tokenizer in {model_dir} counted {n} tokens in a sentence"
+    except (OSError, ValueError) as e:  # a child that died on import or on the file leaves no number to read
+        return (f"{TOK_PY} could not count with {tokenizer_json(model_dir)} ({type(e).__name__}); "
+                "make the environment as bench/README.md says")
+    finally:
+        t.close()
+
 
 TOK = None
 BOOT = {}  # the running server's log file and where its boot starts in it
@@ -335,11 +379,36 @@ def group_alive(pgid):
 FOOTPRINT_AT_STOP = {}  # the server's footprint read as stop() begins, for the Sampler that outlives it
 
 
+def window_marker():
+    """(pid, checkout) of the window.sh that holds the lock, or None."""
+    mark = LOCK / "window"
+    lines = mark.read_text().split("\n") if mark.exists() else []
+    return (int(lines[0]), lines[1] if len(lines) > 1 else "?") if lines and lines[0].isdigit() else None
+
+
+def comm(pid):
+    """The command `ps` names for a pid, or "" when none runs."""
+    return subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+
+
 def stop():
+    """Stop this checkout's server and give back a lock it took. Outside a window it refuses while one runs, whose
+    step server this checkout's pidfile may name. It kills only a process that is an mlx-serve: a stale pidfile's pid
+    can name another process now."""
+    w = window_marker()
+    if w and os.environ.get("BENCH_LOCK_HELD") != "1" and alive(w[0]):
+        sys.exit(f"window.sh pid {w[0]} in {w[1]} holds {LOCK}: stopping a server under it would break its step. "
+                 f"Stop the window instead (launchctl bootout, or Ctrl-C in its terminal)")
     if not PIDFILE.exists():
         give_back_lock()
         return
     pid = int(PIDFILE.read_text())
+    name = comm(pid)
+    if name and not name.endswith(SERVER_COMM):
+        log(f"{PIDFILE} names pid {pid}, which now runs {name}, not {SERVER_COMM}: killed nothing")
+        PIDFILE.unlink()
+        give_back_lock()
+        return
     FOOTPRINT_AT_STOP["gib"] = parse_footprint(sh("footprint", "-p", str(pid)))
     try:
         os.killpg(pid, signal.SIGTERM)
@@ -395,7 +464,12 @@ def give_back_lock():
 
 
 def held():
-    """Why the lock is refused, naming the holder when bench.py took it."""
+    """Why the lock is refused, naming the holder when window.sh or bench.py took it."""
+    w = window_marker()
+    if w:
+        return (f"another GPU job holds {LOCK}: window.sh pid {w[0]} in {w[1]}"
+                + ("; wait for it to end" if alive(w[0]) else
+                   f", which no longer runs. Run `python3 bench/bench.py stop` in that checkout, then rm -r {LOCK}"))
     m = lock_marker()
     if m and m[1] is not None and alive(m[1]):
         return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve, or the sibling repo's kldref) in the checkout with {m[0]}. "
@@ -457,6 +531,11 @@ MTP_HEAD_RE = re.compile(r"^\[qwen4\] MTP head loaded ", re.M)
 MTP_ON_RE = re.compile(r"^ *mtp=enabled \(streaming, depth=\d+\)", re.M)
 BUDGET_RE = re.compile(r"^Hot prefix cache: ENABLED \(capacity=(\d+), mem-cap=([\d.]+) MB\)", re.M)
 SPEC_RE = re.compile(r"\[spec-stats\] mode=mtp (.*)")
+# The n-gram table's page-cache read, which a load starts on a background thread and which runs on past ready
+# (src/plugins/qwen4_exp/trunk_load.zig, startWarm; qwen4_exp.zig, warmMain). A step measured during it reads a
+# disk the table competes for.
+WARM_START_RE = re.compile(r"^\[qwen4\] ngram table warm: started", re.M)
+WARM_DONE_RE = re.compile(r"^\[qwen4\] ngram table warm: done, ([\d.]+) GB in ([\d.]+) s", re.M)
 
 
 def drafting_problems(text):
@@ -490,11 +569,39 @@ def server_stats(text):
                      "turned_off": len(off), "off_reasons": sorted(set(off))}}
 
 
+# What a first request can meet while the server comes up, and retries: a refused, reset or dropped connection, or
+# a timeout. Anything else is a fault, which fails the step at once.
+STARTING = (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout, http.client.RemoteDisconnected)
+
+
+def other_servers():
+    """The pids of every mlx-serve that runs, as pgrep finds them."""
+    return subprocess.run(["pgrep", "-x", SERVER_COMM], capture_output=True, text=True).stdout.split()
+
+
+def keyless_refused():
+    """Whether the server answers a chat request that carries no key with HTTP 401."""
+    req = urllib.request.Request(BASE + "/v1/chat/completions", data=b"{}", headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=60).close()
+    except urllib.error.HTTPError as e:
+        return e.code == 401
+    return False
+
+
 def serve(cfg):
+    """Start a config's server and wait until it answers, drafts as the config says, refuses a request without the key
+    when told --api-key-strict, and has read the n-gram table into the page cache. Returns ready_s, the time to the
+    first reply; ngram_warm_s, the server's own time for that read; and warm_wait_s, how long after ready it ended."""
     global TOK
     if lock_held_elsewhere():  # before stop(): another job's server is not this checkout's to kill
         sys.exit(held())
     stop()
+    if os.environ.get("BENCH_LOCK_HELD") != "1":  # a window has waited for every mlx-serve to end; alone, check here
+        others = other_servers()
+        if others:
+            sys.exit(f"mlx-serve already runs as pid {' '.join(others)}: one ~40 GB server fits, so this one does "
+                     "not start. Stop it, or run the step in a window")
     take_lock()
     try:  # until the pidfile exists, stop() cannot know the lock is ours: give it back on any exit
         quiet()
@@ -534,8 +641,10 @@ def serve(cfg):
                 log("first request failed:", e.code, e.reason)
             except StreamError as e:  # the server answered, and its generation failed
                 fail(f"the first request failed: {e}")
-            except Exception as e:  # a refused or dropped connection while the server starts
+            except STARTING as e:
                 log("first request failed:", str(e)[:160])
+            except Exception as e:  # noqa: BLE001 - a malformed reply will not mend by asking again
+                fail(f"the first request raised {type(e).__name__}: {str(e)[:160]}")
         time.sleep(1)
     ready = time.monotonic() - t0
     if cfg.get("drafting", True):  # "drafting": false in a config measures without MTP on purpose
@@ -546,8 +655,25 @@ def serve(cfg):
             time.sleep(1)
         else:
             fail("; ".join(problems))
+    else:
+        time.sleep(2)  # the same moment, for a line that must not come
+        if MTP_ON_RE.search(boot_log()):
+            fail('the config says "drafting": false, yet the first request drafted (an `mtp=enabled` line)')
+    if "--api-key-strict" in cfg["argv"] and not keyless_refused():
+        fail("a request without the key was not refused with HTTP 401: the server runs without its key")
+    warm = waited = None
+    if WARM_START_RE.search(boot_log()):
+        t1 = time.monotonic()
+        while not WARM_DONE_RE.search(boot_log()):
+            if p.poll() is not None:
+                fail(f"server exited {p.returncode} while it read the n-gram table")
+            if time.monotonic() - t1 > WARM_MAX_S:
+                fail(f"the n-gram table's background read logged no `done` line {WARM_MAX_S} s after the first reply")
+            time.sleep(1)
+        warm, waited = float(WARM_DONE_RE.search(boot_log())[2]), round(time.monotonic() - t1, 1)
+        log(cfg["name"], f"n-gram table read in {warm} s, {waited} s after ready")
     log(cfg["name"], f"ready in {ready:.1f} s, log {where}")
-    return ready
+    return {"ready_s": round(ready, 1), "ngram_warm_s": warm, "warm_wait_s": waited}
 
 
 # ---------------------------------------------------------------- memory, sampled at 1 Hz
@@ -682,16 +808,35 @@ def sha256(path):
     return h.hexdigest()
 
 
+def pack_identity(model_dir):
+    """What tells two packs apart without reading 60 GB: the SHA-256 of the config, the weight index and the recipe
+    scripts/convert.sh writes (`.converted`, which names a merged adapter and its scale), and one over every file's
+    path, size and modification time. A merged pack shares the original's names and sizes; its recipe and its
+    shards' times differ."""
+    d = Path(model_dir)
+    small = lambda n: sha256(d / n) if (d / n).is_file() else None
+    files = sorted(p for p in d.rglob("*") if p.is_file())
+    listing = "".join(f"{p.relative_to(d)} {p.stat().st_size} {p.stat().st_mtime_ns}\n" for p in files)
+    return {"pack_config_sha256": small("config.json"), "pack_index_sha256": small("model.safetensors.index.json"),
+            "pack_recipe_sha256": small(".converted"), "pack_files_sha256": hashlib.sha256(listing.encode()).hexdigest(),
+            "pack_files": len(files)}
+
+
 def provenance(cfg):
-    """What produced a row: the binary and its libraries, the pack's config, and this harness's commit."""
+    """What produced a row: the binary and its libraries, the pack, and this harness's commit."""
     b = Path(cfg["argv"][0])
     lib = sorted((b.parent / "lib").glob("*")) if (b.parent / "lib").is_dir() else []
-    pack = Path(flag(cfg, "--model")) / "config.json"
     git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()
     return {"bin_sha256": sha256(b),
             "lib_sha256": hashlib.sha256("".join(f"{p.name} {sha256(p)}\n" for p in lib).encode()).hexdigest() if lib else None,
-            "pack_config_sha256": sha256(pack) if pack.exists() else None,
+            **pack_identity(flag(cfg, "--model")),
             "harness": git("rev-parse", "HEAD")[:12], "harness_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+
+
+def server_env(cfg):
+    """The MLX_SERVE_* variables the server starts with, from this shell and the config, but the key."""
+    env = dict(os.environ, **cfg["env_all"])
+    return {k: v for k, v in sorted(env.items()) if k.startswith("MLX_SERVE_") and k != "MLX_SERVE_API_KEY"}
 
 
 # ---------------------------------------------------------------- requests
@@ -802,9 +947,11 @@ def run(cfg, scored=True):
     if not e0["ac"]:
         sys.exit("on battery; refusing")
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
-           "env0": e0, "flags": [], "prov": provenance(cfg)}
+           "env0": e0, "flags": [], "prov": provenance(cfg), "server_env": server_env(cfg)}
     with Sampler(cfg.get("sampler", True)) as mem:
-        res["startup_s"] = round(serve(cfg), 1)
+        boot = serve(cfg)
+        res["startup_s"] = boot["ready_s"]
+        res["ngram_warm_s"], res["warm_wait_s"] = boot["ngram_warm_s"], boot["warm_wait_s"]
         wl = cfg.get("workloads", WORKLOADS)
         chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
         (OUT / "outputs").mkdir(exist_ok=True)
@@ -846,7 +993,7 @@ def run(cfg, scored=True):
         if "edit" in wl:  # whole-file edits: where copied spans draft
             edits = []
             for path, old, new in EDITS:
-                src = (REPO / path).read_text()
+                src = edit_source(path)
                 want = src.replace(old, new)
                 msg = (f"Here is {path}:\n\n```sh\n{src}```\n\nRename every `{old}` to `{new}`, change nothing else, "
                        "and reply with the complete updated file in one sh code block and no other text.")
@@ -945,7 +1092,10 @@ METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_char
 TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may name in `targets`
 # Each metric's run-to-run noise: its standard deviation over its mean across runs of one setup. PROVISIONAL: these
 # are the sibling inkling-2-mini-m1-max repo's values, measured on Inkling 2 Mini, standing in until `bench.py noise`
-# over this repo's control runs replaces them. The mechanism metrics have none until then, so none can gain.
+# over this repo's control runs replaces them. The mechanism metrics have none until then, so none can gain. While
+# NOISE_PROVISIONAL, compare's verdict reads PROVISIONAL and plan says so: no change is kept or rejected on it.
+NOISE_PROVISIONAL = True
+NOISE_SOURCE = "the sibling inkling-2-mini-m1-max repo's, measured on Inkling 2 Mini"
 NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
          "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
          "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.018,
@@ -1126,12 +1276,16 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     if not targets:
         lines.append("no targets declared: no gain can count")
     if losses:
-        return lines, "TRADE" if gains else "REJECT"
-    if lone:  # enough runs to resolve how far the loss passes LOSS_BAR, at least CONFIRM_MIN, and more than now
+        verdict = "TRADE" if gains else "REJECT"
+    elif lone:  # enough runs to resolve how far the loss passes LOSS_BAR, at least CONFIRM_MIN, and more than now
         m, loss, n = lone[0], lone[1], lone[4]
         need = max(runs_for(m, max(loss - LOSS_BAR, CONFIRM_MIN)), n + 1)
-        return lines, f"CONFIRM: rerun {m} with {need} runs an arm, for its {loss:.1%} loss"
-    return lines, "KEEP" if gains else "NEUTRAL"
+        verdict = f"CONFIRM: rerun {m} with {need} runs an arm, for its {loss:.1%} loss"
+    else:
+        verdict = "KEEP" if gains else "NEUTRAL"
+    if NOISE_PROVISIONAL:
+        verdict = f"PROVISIONAL (would be {verdict}): {NOISE_BANNER}"
+    return lines, verdict
 
 
 def parse_effect(s):
@@ -1207,6 +1361,10 @@ def compare(args):
     print("VERDICT", verdict)
 
 
+NOISE_BANNER = (f"the noise table is {NOISE_SOURCE}, so nothing is kept or rejected on it. Run `bench.py noise` over "
+                "this repo's control runs and replace NOISE")
+
+
 PLAN_PREFIX = {"conc": ("c2_", "c4_"), "prefill": ("p3k_", "p10k_", "p30k_")}
 
 
@@ -1215,6 +1373,8 @@ def plan(args):
     if not args:
         sys.exit("usage: bench.py plan EFFECT [WORKLOAD...]  (EFFECT such as 3%; WORKLOAD such as thinkdef or think_med)")
     effect, names = parse_effect(args[0]), args[1:] or [m for m in NOISE if m not in INFO_ONLY]
+    if NOISE_PROVISIONAL:
+        print(f"PROVISIONAL: {NOISE_BANNER}")
     ms = []
     for w in names:
         got = [w] if w in NOISE else [m for m in NOISE if m.startswith(PLAN_PREFIX.get(w, (w + "_",)))]
@@ -1234,8 +1394,13 @@ def noise(args):
     (rows,), _ = select(args)
     bins = sorted({Path(r["cfg"]["argv"][0]).parent.name for r in rows if (r.get("cfg") or {}).get("argv")})
     print(f"{len(rows)} rows; binaries: {', '.join(bins) or 'not recorded'}")
-    for m, (cv, n) in noise_of(rows).items():
+    got = noise_of(rows)
+    for m, (cv, n) in got.items():
         print(f"{m:18} {cv:.3f}  n={n}")
+    if got:  # NOISE's replacement, once the rows are this repo's controls; a metric under 3 runs keeps no row
+        print("NOISE = " + json.dumps({m: cv for m, (cv, _) in got.items()}))
+        print("Replace NOISE in bench/bench.py with that line, set NOISE_PROVISIONAL = False and NOISE_SOURCE to "
+              "the rows' window, and update the table in bench/README.md")
 
 
 # ---------------------------------------------------------------- gates
@@ -1269,6 +1434,9 @@ def judge(row):
     elif g == "longctx":
         cached(row["cached"], row["cold_prompt"], "the follow-up")
         fast(row["followup_ttft_s"], row["prompt_tokens"], "the follow-up")
+    elif g == "needle" and "corpus_chars" in row:
+        why.append(f"the corpus holds {row['corpus_chars']} characters, under the {row['chars_wanted']} a "
+                   f"{row['tokens']}-token needle needs")
     elif g == "needle":
         if not all(row["found"]):
             why.append(f"found {row['found']}")
@@ -1288,6 +1456,8 @@ def judge(row):
 
 
 def judged(row):
+    if "skip" in row:  # a gate the config gives nothing to test: no verdict, a SKIP line
+        return row
     why = judge(row)
     if why is not None:
         row["pass"] = not why
@@ -1296,17 +1466,34 @@ def judged(row):
     return row
 
 
+# The gates whose bounds are ttft_bound and CACHE_SLACK.
+TIMED_GATES = {"followtools", "longctx", "needle"}
+
+
 def gate_summary(rows):
-    """One (label, passed, line) for each gate in rows, from each row's verdict."""
+    """One (label, passed, line) for each gate in rows, from each row's verdict. A skipped gate passes, with a SKIP
+    line. While GATE_BOUNDS_PROVISIONAL, the lines of the gates timed against ttft_bound and CACHE_SLACK say so."""
     out = {}
     for r in rows:
+        if "skip" in r:
+            out.setdefault(r["gate"] + (f" {r['kind']}" if "kind" in r else ""), r["skip"])
+            continue
         if "pass" not in r or (r.get("gate") == "graded" and "passed" not in r):
             continue
         label = r["gate"] + (f" {r['kind']}" if "kind" in r else "")
         ok, n, fails = out.get(label, (True, 0, []))
         out[label] = (ok and r["pass"], n + 1, fails + ([r["why"]] if not r["pass"] else []))
-    return [(label, ok, f"{'PASS' if ok else 'FAIL'} {label}: {n - len(fails)} of {n} rows" +
-             ("".join(f"\n  {w}" for w in fails))) for label, (ok, n, fails) in out.items()]
+    lines = []
+    for label, v in out.items():
+        if isinstance(v, str):
+            lines.append((label, True, f"SKIP {label}: {v}"))
+            continue
+        ok, n, fails = v
+        note = (" (bounds provisional: ttft_bound and CACHE_SLACK are Inkling 2 Mini's)"
+                if GATE_BOUNDS_PROVISIONAL and label.split()[0] in TIMED_GATES else "")
+        lines.append((label, ok, f"{'PASS' if ok else 'FAIL'} {label}: {n - len(fails)} of {n} rows{note}" +
+                      "".join(f"\n  {w}" for w in fails)))
+    return lines
 
 
 def graded(path):
@@ -1377,11 +1564,16 @@ def needle(path, target):
     """Three random codes at 10%, 50% and 90% depth of a ~target-token prompt, answered exactly; then a cached
     follow-up that needs them."""
     codes = new_codes()
-    body = plant(corpus()[:int(target * 3.1)], codes)
+    text, want = corpus(), int(target * 3.1)
+    if want > len(text):  # a cut past the corpus's end would send a shorter prompt than the gate is named for
+        emit(path, judged({"gate": "needle", "tokens": target, "chars_wanted": want, "corpus_chars": len(text)}))
+        return
+    body = plant(text[:want], codes)
     q = "\n\nList secret codes number 1, 2 and 3 from the text above, in order, as `1: CODE` lines, nothing else."
     msgs = [{"role": "user", "content": fresh(body + q)}]
     r = chat(msgs, 1024, temperature=0, effort="none")
-    out = {"gate": "needle", "tokens": target, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
+    out = {"gate": "needle", "tokens": target, "chars": len(msgs[0]["content"]), "prompt_tokens": r["prompt_tokens"],
+           "cached": r["cached"],
            "ttft_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
     msgs += [{"role": "assistant", "content": r["text"]},
@@ -1475,11 +1667,13 @@ def grow(path, cfg, target, restart):
     turn("followup", 512)
     if restart:
         stop(); time.sleep(5)
-        emit(path, {"gate": "grow", "kind": "restart", "ready_s": round(serve(cfg), 1)})
+        emit(path, {"gate": "grow", "kind": "restart", **serve(cfg)})
         msgs.append({"role": "user", "content": "Repeat code number 2. Just the code."})
         r = turn("after-restart-answer", 512)
         check("after-restart", bool(r) and codes[1] in r["text"])
-    if ctx:  # past the window: enough text to take the prompt over --ctx-size, which must be refused up front
+    if not ctx:
+        emit(path, {"gate": "grow", "kind": "past-limit", "skip": "the config sets no --ctx-size to pass"})
+    else:  # past the window: enough text to take the prompt over --ctx-size, which must be refused up front
         need = int((ctx - last["pt"] + 20000) * 5)  # code runs under 5 chars a token, so this passes the window
         if pos + need > len(text):
             check("past-limit", False, f"the growth corpus is too short to pass --ctx-size {ctx}")
@@ -1498,7 +1692,7 @@ def gate_step(cfg, path, fns):
     prov = provenance(cfg)
     quiet()
     with Sampler(cfg.get("sampler", True)) as mem:
-        serve(cfg)
+        boot = serve(cfg)
         try:
             mem.section()
             for name, fn in fns:
@@ -1508,7 +1702,7 @@ def gate_step(cfg, path, fns):
         finally:
             stop()
     emit(path, {"gate": "run", "name": cfg["name"], "t": time.strftime("%F %T"), "prov": prov, "server": stats,
-                "mem_peak": mem.result(), "env": env_state()})
+                "server_env": server_env(cfg), **boot, "mem_peak": mem.result(), "env": env_state()})
     with open(path) as f:
         f.seek(start)
         rows = [json.loads(l) for l in f if l.strip()]
@@ -1529,6 +1723,10 @@ def gates(cfg, long_only=False):
     ctx = int(flag(cfg, "--ctx-size") or 0)
     if ctx > 250000:  # a prompt near the whole window: does the largest request the server accepts fit in memory?
         fns.append((f"needle {ctx // 1000 - 7}K", lambda: needle(p, int((ctx - 6000) / NEEDLE_TOKENS_PER_TARGET))))
+    else:
+        why = f"--ctx-size {ctx} is 250K or under" if ctx else "the config sets no --ctx-size"
+        fns.append(("needle at the window", lambda: emit(p, {"gate": "needle", "kind": "at the window",
+                                                               "skip": f"{why}, so no needle fills the window"})))
     gate_step(cfg, p, fns)
 
 
@@ -1622,6 +1820,22 @@ def untargeted(steps):
     return out
 
 
+def preflight(steps):
+    """What would fail resolved steps only once a server is up: a pack's tokenizer that cannot count in the
+    tokenizer's environment, a missing corpus file, or an edit workload whose files are not at EDIT_COMMIT. A list of
+    messages, empty when none would."""
+    cfgs = [(parse_step(s)[0], load(parse_step(s)[1])) for s in steps]
+    errs = [why for why in map(tok_problem, dict.fromkeys(flag(c, "--model") for _, c in cfgs)) if why]
+    errs += [f"no corpus {OUT / 'corpus' / n}: run python3 bench/corpus.py" for n in CORPUS
+             if not (OUT / "corpus" / n).is_file()]
+    if any(cmd in ("run", "warm") and "edit" in c.get("workloads", WORKLOADS) for cmd, c in cfgs):
+        for path, _, _ in EDITS:
+            r = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{EDIT_COMMIT}:{path}"], capture_output=True)
+            if r.returncode:
+                errs.append(f"the edit workload's {path} is not at {EDIT_COMMIT[:12]} in this checkout")
+    return errs
+
+
 def check(args):
     """Validate a window's steps before anything stops; print each resolved, one a line."""
     dirs = [HERE]
@@ -1629,6 +1843,7 @@ def check(args):
         dirs, args = [Path(args[1]), HERE], args[2:]
     checked = [check_step(s, dirs) for s in args]
     errs = [e for _, es in checked for e in es] or ([] if args else ["no steps"])
+    errs = errs or preflight([s for s, _ in checked])
     if errs:
         sys.exit("\n".join(errs))
     for s in untargeted(st for st, _ in checked):

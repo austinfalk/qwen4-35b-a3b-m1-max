@@ -23,7 +23,7 @@ length.
 |---|---|---|---|
 | `greedy` | Decode, thinking off, temperature 0 | 6, 384 tokens | tok/s |
 | `t1` | Decode at the pack's own sampling, thinking off | 6, 384 tokens | tok/s |
-| `edit` | Whole-file edits of this repo's scripts, greedy | 3, up to 12,288 tokens | chars/s |
+| `edit` | Whole-file edits of three of this repo's scripts as they stand at a pinned commit (`EDIT_COMMIT`), greedy | 3, up to 12,288 tokens | chars/s |
 | `think` | Coding asks at effort `low` | 3, 1,024 tokens | tok/s |
 | `thinkdef` | Coding asks at the server's default effort (`high`), as an agent client sends a turn | 6, 2,048 tokens | tok/s |
 | `conc` | 2 and 4 requests at once, greedy | 1 batch each | total tok/s |
@@ -44,7 +44,9 @@ only `none`, `low`, `high` or nothing.
 
 The run also records:
 
-- the start-to-ready time;
+- the start-to-ready time, to the first reply; `ngram_warm_s`, the
+  server's own time to read the n-gram table into the page cache; and
+  `warm_wait_s`, how long after ready that read ended;
 - `mem_peak`: the peaks of a 1 Hz sampler over the whole run (wired plus
   compressed memory, swap in use, the GPU's in-use memory), then
   `swapped_out_mib`, what the run wrote to swap, and `footprint_end_gib`,
@@ -57,8 +59,14 @@ The run also records:
   head drafted) and `copy_per_round` (per round copied from the
   conversation instead), and, for reading only, the accept rate per drafted
   token and how many requests turned MTP off mid-answer, with their reasons;
-- `prov`: the SHA-256 of the binary, of its `lib/` folder and of the pack's
-  `config.json`, the harness commit and whether tracked files differ from it;
+- `prov`: the SHA-256 of the binary and of its `lib/` folder; for the pack,
+  the SHA-256 of its `config.json`, of `model.safetensors.index.json` and
+  of the `.converted` recipe `scripts/convert.sh` writes (which names a
+  merged adapter and its scale), and one over every file's path, size and
+  modification time, so a merged pack reads apart from the original; the
+  harness commit and whether tracked files differ from it;
+- `server_env`: the `MLX_SERVE_*` variables the server started with, from
+  the shell and the config, never the key;
 - `env0` and `env1`: power, the full `pmset -g therm`, the load average, and
   video encoder and Time Machine use;
 - flags: `LOOP:`, `EMPTY:`, `BAD:` and `ODD:` (an out-of-script character)
@@ -71,8 +79,17 @@ for 10 minutes. A step fails when its server's log shows no
 first request logs no `mtp=enabled` line (it did not draft): its numbers
 would not be the base's. A config with `"drafting": false` measures without
 MTP on purpose: it starts the server with `--no-mtp`, since on Metal
-mlx-serve drafts with a pack's MTP head by default, and skips that check.
-`python3 bench/bench.py show` lists the ledger.
+mlx-serve drafts with a pack's MTP head by default, and fails if the first
+request logs `mtp=enabled` anyway. A step also fails when the server
+answers a chat request that carries no key with anything but HTTP 401: the
+base sets `--api-key-env MLX_SERVE_API_KEY --api-key-strict`, so the key
+is required from loopback too and never sits in argv.
+
+Each load starts reading the 21.8 GB n-gram table into the page cache on a
+background thread (`[qwen4] ngram table warm: started`), which runs on past
+ready and competes for the disk. A step waits for its `done` line before it
+measures, and fails if none comes within `WARM_MAX_S` (600 s) of the first
+reply. `python3 bench/bench.py show` lists the ledger.
 
 The other steps. Their times are the sibling repo's on Inkling 2 Mini
 *(not yet measured here)*:
@@ -88,15 +105,20 @@ The other steps. Their times are the sibling repo's on Inkling 2 Mini
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
-gate step ends with one `PASS` or `FAIL` line for each gate and exits
-non-zero on a `FAIL`, which stops the window. The bounds, in `bench.py`:
+gate step ends with one `PASS`, `FAIL` or `SKIP` line for each gate and
+exits non-zero on a `FAIL`, which stops the window. A gate the config gives
+nothing to test, such as the needle under the window without
+`--ctx-size`, prints `SKIP` and its reason. The bounds, in `bench.py`, are
+the sibling repo's, set on Inkling 2 Mini: until runs here confirm them
+(`GATE_BOUNDS_PROVISIONAL`), the lines of the gates timed against them say
+`bounds provisional`.
 
 | Gate | Passes when |
 |---|---|
 | `graded` | all 16 cases pass |
 | `followtools`, `longctx` and `needle` follow-ups | `cached` is at least the previous turn's prompt less 64 tokens, and the first token comes within 2 s plus 1 s for each 25K tokens of prompt |
 | `longctx` cold sessions | `cached` is at most 64: the nonce leaves nothing to restore |
-| `needle` | every code is found, and the follow-up names the right one |
+| `needle` | every code is found, and the follow-up names the right one. A needle that needs more of `gate.txt` than there is fails without sending anything |
 | `odd` | at most 1 answer holds an out-of-script character |
 | `mem` | the gate before it wrote at most 256 MiB to swap |
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
@@ -130,14 +152,20 @@ none): the tok/s or mechanism metrics the change is for.
   accepted trade written before the PR opens), `REJECT` (a loss, no gain),
   `CONFIRM` (the one loss is weak and off target: rerun that workload with
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
-  `NEUTRAL` (neither).
+  `NEUTRAL` (neither). While the noise is provisional, below, every verdict
+  reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
+  rejected on another model's noise.
 
 **The noise is provisional.** `NOISE` in `bench.py`, and the table below,
 are the sibling repo's values, measured on Inkling 2 Mini, standing in
 until `bench.py noise` over this repo's control runs replaces them
-*(not yet)*. They size windows; they are no evidence about Qwen4. The
-mechanism metrics have no noise row until then, so no mechanism target can
-gain. The runs an arm that resolve 3% (`bench.py plan 3%`), at that noise:
+*(not yet)*. They size windows; they are no evidence about Qwen4, so while
+`NOISE_PROVISIONAL` is set, `compare` gives only provisional verdicts and
+`plan` says so first. Run three or more control runs early in the first
+window, then `bench.py noise` over them: it prints the `NOISE` line to
+paste in. The mechanism metrics have no noise row until then, so no
+mechanism target can gain. The runs an arm that resolve 3%
+(`bench.py plan 3%`), at that noise:
 
 | Metric | Noise (provisional) | Runs an arm for 3% |
 |---|---|---|
@@ -166,11 +194,14 @@ do it when you plan the window), or *(not yet)*.
 
 | Rule | State |
 |---|---|
-| Run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout of this repo and the sibling's. Outside a window, `bench.py serve` takes it itself, `bench.py stop` frees a lock `serve` took, and `build.sh` takes it for a build | done |
+| Run one GPU job at a time. `window.sh` holds `~/.mlx-serve/window.lock`, one lock for every checkout of this repo and the sibling's, and writes its pid and checkout into it. Outside a window, `bench.py serve` takes it itself and refuses while any mlx-serve runs, `bench.py stop` frees a lock `serve` took and refuses while a window runs, and `build.sh` takes it for a build | done |
+| Kill only a server: `bench.py stop` signals a pidfile's pid only when `ps` names it `mlx-serve` | done |
 | Stop the sibling's production server (`com.llmserver.mlx-serve`) when it is loaded, wait until no `mlx-serve` runs, and leave it stopped | done: `window.sh` |
-| Check every step's config, its keys, its binary and its pack before anything stops | done: `bench.py check` |
+| Check every step's config, its keys, its binary and its pack before anything stops; start each pack's tokenizer and count a string; require the corpus files, and the edit workload's files at `EDIT_COMMIT` | done: `bench.py check` |
 | A failed step stops the window | done |
-| `serve()` stops at once on an HTTP 4xx, and retries only a refused connection or a 5xx | done |
+| `serve()` stops at once on an HTTP 4xx or a malformed reply, and retries only a refused, reset or dropped connection, a timeout, or a 5xx | done |
+| Measure only once the n-gram table's background read is done | done: `serve()` |
+| Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
 | Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
 | Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's source; *(not yet)* seen on a real boot |
@@ -180,13 +211,13 @@ do it when you plan the window), or *(not yet)*.
 | Warm up with one unscored full panel | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the base and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
 | Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
-| Measure this repo's own noise and replace `NOISE` | *(not yet)* |
+| Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | *(not yet)*; the provisional verdicts are done |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
 | Grow long sessions from the pinned corpus `out/corpus/grow.txt`, not from a build tree | done: `grow:` |
 | Sample memory at 1 Hz: wired and compressed, swap, GPU in-use memory; the server's footprint once at the end | done |
-| Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack config, harness commit, dirty flag) and the full `pmset -g therm` in each row | done |
+| Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack identity, harness commit, dirty flag), its `MLX_SERVE_*` environment and the full `pmset -g therm` in each row | done |
 | A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
 | Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |
 | A workload for each client's request profile (OpenCode, pi), each taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
@@ -225,6 +256,8 @@ whole run and refuses if it is held. A shell script calls `gpu_lock` from
 `scripts/lib.sh`; a Python study makes the folder and removes it at exit.
 A study that holds the lock and then boots through `bench.py` exports
 `BENCH_LOCK_HELD=1`, as `window.sh` does, or `bench.py` refuses its own lock.
+Without it, `bench.py serve` also refuses while any mlx-serve runs: one
+~40 GB server fits.
 Three lessons from the sibling repo's work on Inkling 2 Mini:
 
 - **A microbenchmark measures the GPU's power state too.** Time three to
@@ -243,7 +276,8 @@ A JSON file names only what a candidate changes from the base setup in
 `configs/base.json`: the stock build of the pinned tag (`sh bench/build.sh`),
 the 8-bit pack at `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit`
 *(not yet made)*, and upstream's defaults, under which the MTP head drafts on
-Metal. `configs/control.json` (`{}`) is the base. The harness
+Metal, with the key required (`--api-key-env MLX_SERVE_API_KEY
+--api-key-strict`). `configs/control.json` (`{}`) is the base. The harness
 adds `--host 127.0.0.1 --port 8002 --log-file off` to every server.
 
 ```json
@@ -294,9 +328,18 @@ A step is a config (a speed run) or `CMD:CONFIG` for the steps above. When a
 speed run would be the first scored step, `window.sh` puts `warm:` of its
 config first. The sibling's production server stays stopped after the
 window: the log names it, and `sh scripts/3-services.sh` in that repo starts
-it again. A window killed hard keeps the lock and may leave its step server
-running: run `python3 bench/bench.py stop` in its checkout and, when no
-window runs, `rm -r ~/.mlx-serve/window.lock`.
+it again.
+
+`--detach` refuses while the lock is held or the window's job still runs,
+so it never boots out a running window; a finished one stays loaded, and
+`--detach` replaces it. To stop a window, send it TERM
+(`launchctl bootout gui/$(id -u)/com.llmserver.bench-window-qwen4`) or
+Ctrl-C: it kills its step at once, stops the step's server and frees the
+lock. The job gives it 240 s for that before launchd kills it. A window
+killed hard (KILL) keeps the lock, whose `window` file names its pid and
+checkout, and may leave its step server running: once that pid is gone,
+run `python3 bench/bench.py stop` in that checkout, then
+`rm -r ~/.mlx-serve/window.lock`.
 
 `sh bench/watch.sh` prints each pinned source's newest revision against its
 pin, marking a new one `NEW`, then mlx-serve's commits since the pinned one
