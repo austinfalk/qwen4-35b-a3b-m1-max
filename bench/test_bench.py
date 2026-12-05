@@ -759,10 +759,28 @@ class KvMem(unittest.TestCase):
         finally:
             urllib.request.urlopen, b.key = orig, saved["key"]
 
-    def kvmem(self, fail_second=False):
-        """kvmem() against a server stand-in whose memory grows 20,000 bytes a token of context, the follow-up
-        reusing the first prompt: what it sent, the order of its cuts and reads, its stops, and its row. self.written
-        says whether it wrote one."""
+    def test_served_ctx(self):
+        """The context the server serves, from /props; None when it does not say, says 0, or does not answer."""
+        answers = [{"default_generation_settings": {"model": "qwen4", "n_ctx": 100352}},
+                   {"default_generation_settings": {"model": "qwen4"}}, {"default_generation_settings": {"n_ctx": 0}},
+                   ConnectionRefusedError()]
+
+        def urlopen(req, timeout):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return io.BytesIO(json.dumps(a).encode())
+        saved = {k: getattr(b, k) for k in ("key",)}
+        orig, b.key, urllib.request.urlopen = urllib.request.urlopen, (lambda: "k"), urlopen
+        try:
+            self.assertEqual([b.served_ctx() for _ in range(4)], [100352, None, None, None])
+        finally:
+            urllib.request.urlopen, b.key = orig, saved["key"]
+
+    def kvmem(self, fail_second=False, n_ctx=None):
+        """kvmem() against a server stand-in of context n_ctx whose memory grows 20,000 bytes a token of context, the
+        follow-up reusing the first prompt: what it sent, the order of its cuts and reads, its stops, and its row.
+        self.written says whether it wrote one."""
         sent, held, events = [], {"tokens": 0, "prev": 0}, []
         self.events = events
 
@@ -771,7 +789,7 @@ class KvMem(unittest.TestCase):
             sent.append(body)
             if fail_second and len(sent) == 2:
                 raise ConnectionResetError("server gone")
-            n = sum(FakeTok().count(m["content"]) for m in body["messages"])
+            n = sum(FakeTok().count(m["content"]) + 8 for m in body["messages"]) + 16  # and the chat template's
             held.update(tokens=n, prev=n, cached=held["prev"])
             usage = {"prompt_tokens": n, "prompt_tokens_details": {"cached_tokens": held["cached"]}}
             yield iter([b'data: {"choices": [{"delta": {"content": "OK"}}]}',
@@ -781,9 +799,9 @@ class KvMem(unittest.TestCase):
         stand_ins = {"serve": lambda cfg: events.append("serve"), "stop": lambda: events.append("stop"),
                      "request": request, "props": lambda: {"kv_cache_bytes": 20_000 * held["tokens"]},
                      "corpus": lambda name="gate.txt": "word " * 400000,
-                     "cut_to_tokens": lambda text, n: events.append("cut") or cut(text, n),
+                     "cut_to_tokens": lambda text, n: events.append("cut") or cut(text, n * 101 // 100),  # 1% over
                      "gpu_in_use": lambda: events.append("read") or 40_000_000_000 + 20_000 * held["tokens"],
-                     "provenance": lambda cfg: {"pack": "p"}}
+                     "provenance": lambda cfg: {"pack": "p"}, "served_ctx": lambda: n_ctx}
         saved = {k: getattr(b, k) for k in (*stand_ins, "OUT")}
         with tempfile.TemporaryDirectory() as t:
             for k, v in {**stand_ins, "OUT": Path(t)}.items():
@@ -824,6 +842,21 @@ class KvMem(unittest.TestCase):
             self.kvmem(fail_second=True)
         self.assertEqual(self.events[-1], "stop")
         self.assertFalse(self.written)
+
+    def test_kvmem_fits_the_context(self):
+        """Under a context that cannot hold two ~64K prompts, both shrink alike so the grown session and its reply
+        fit it, filling most of it; the row records the context and each prompt's size. A context that holds them,
+        or one the server does not say, gets ~64K."""
+        _, _, row = self.kvmem(n_ctx=100352)
+        tokens = [pt["prompt_tokens"] for pt in row["points"]]
+        self.assertTrue(0.95 * 100352 < tokens[2] + 1 <= 100352, tokens)
+        self.assertLess(abs(tokens[2] - 2 * tokens[1]), 100, tokens)
+        self.assertEqual((row["n_ctx"], row["bytes_per_token"]), (100352, 20_000))
+        self.assertLess(abs(row["tokens_per_prompt"] - tokens[1]), 0.02 * tokens[1], tokens)
+        for n_ctx in (None, 1_048_576):
+            with self.subTest(n_ctx=n_ctx):
+                _, _, row = self.kvmem(n_ctx=n_ctx)
+                self.assertEqual((row["n_ctx"], row["tokens_per_prompt"]), (n_ctx, 64_000))
 
 
 class Probe(unittest.TestCase):
@@ -867,17 +900,29 @@ EVENTS = {"ok": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"del
           "error-event": [{"choices": [{"delta": {"content": "Hi"}}]}, {"error": {"message": "GenerationOutOfMemory"}}],
           "no-finish": [{"choices": [{"delta": {"content": "Hi"}}]}],
           "finish-error": [{"choices": [{"delta": {"content": "Hi"}}]}, {"choices": [{"delta": {}, "finish_reason": "error"}]}]}
+# ctxN: a context of N tokens, in /props, that each request's prompt and max_tokens must fit (mlx-serve refuses only
+# a prompt past it, and cuts max_tokens to fit); ctx: a server whose /props does not say. A word is a token, and a
+# message's template 8 more. The answer is max_tokens words, the longest a follow-up then carries.
+n_ctx = int(mode[3:]) if mode.startswith("ctx") and mode[3:] else None
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        self.send_response(200); self.end_headers()
+        if self.path == "/props" and mode.startswith("ctx"):
+            self.wfile.write(json.dumps({"default_generation_settings": {"model": "qwen4",
+                                                                         **({"n_ctx": n_ctx} if n_ctx else {})}}).encode())
+        else:
+            self.wfile.write(b"ok")
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if mode == "drop-keyless" and "Authorization" not in self.headers:  # hang up without an answer
             self.close_connection = True; return
         if mode == "404" or (key and strict and self.headers.get("Authorization") != "Bearer " + key):
             self.send_response(401 if mode != "404" else 404); self.end_headers(); return
+        prompt = sum(len(m["content"].split()) + 8 for m in body["messages"]) + 16 if mode.startswith("ctx") else 0
+        if n_ctx and prompt + body["max_tokens"] > n_ctx:
+            self.send_response(400); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         if mode == "garbage":
             self.wfile.write(b"data: {not json\n\n"); return
@@ -885,6 +930,9 @@ class H(BaseHTTPRequestHandler):
         events = EVENTS.get(mode, EVENTS["ok"])
         if mode.startswith("seed"):  # a sampled answer: the same under one seed only where the mode honours it
             events = [{"choices": [{"delta": {"content": str(sampled.random())}}]}, EVENTS["ok"][1]]
+        if mode.startswith("ctx"):
+            events = [{"choices": [{"delta": {"content": "w " * body["max_tokens"]}}]},
+                      {"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"prompt_tokens": prompt}}]
         for e in events:
             self.wfile.write(b"data: " + json.dumps(e).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
@@ -1490,7 +1538,7 @@ class Server(unittest.TestCase):
         bad = {"gate": "needle", "prompt_tokens": 1000, "found": [True, False, True], "followup_ttft_s": 1.0,
                "followup": "X", "followup_ok": True, "followup_cached": 990}
         with self.assertRaises(SystemExit) as e:
-            b.gate_step(cfg, path, [("needle", lambda: b.emit(path, b.judged(dict(bad))))])
+            b.gate_step(cfg, path, lambda: [("needle", lambda: b.emit(path, b.judged(dict(bad))))])
         self.assertIn("a gate failed", str(e.exception))
         last = rows(path.read_text())[-1]
         self.assertEqual(last["gate"], "run")
@@ -1500,6 +1548,58 @@ class Server(unittest.TestCase):
         self.assertEqual(last["server"]["spec"]["drafted_per_round"], 1.584)
         self.assertGreater(last["mem_peak"]["samples"], 0)
         self.assertGreater(last["mem_peak"]["wired_compressed_gib"], 0)
+
+    def longgates(self, mode, *flags):
+        """longgates against the stand-in in mode, over a corpus of 3.2 characters a word, a little denser than the
+        3.24 NEEDLE_TOKENS_PER_TARGET assumes, and argv flags added: each gate's label, the size, size asked for and context of each longctx
+        row and each needle row, and the needle rows. The stand-in finds no needle, so a gate fails."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        (self.d / "corpus").mkdir(exist_ok=True)
+        (self.d / "corpus" / "gate.txt").write_text("ab ab ab ab abc " * 45000)
+        (self.d / "gates-fake.jsonl").unlink(missing_ok=True)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+            b.gates({**self.cfg(mode, "fake"), "argv": self.cfg(mode)["argv"] + list(flags)}, long_only=True)
+        self.assertIn("a gate failed", str(e.exception))
+        got = rows((self.d / "gates-fake.jsonl").read_text())
+        needles = [r for r in got if r["gate"] == "needle" and "skip" not in r]
+        return ([r["of"] for r in got if r["gate"] == "mem"],
+                [(r["tokens"], r["unfitted"], r["n_ctx"]) for r in got if r["gate"] == "longctx"],
+                [(r["tokens"], r["unfitted"], r["n_ctx"]) for r in needles], needles)
+
+    def test_long_gates_fit_the_context(self):
+        """At the 100,352 tokens the 8-bit pack gets by default on a 64 GB M1 Max, every long request fits with room
+        for its max_tokens, where the stand-in refuses one that does not. The two sessions shrink alike and stay
+        apart; both needles cut to the one size that fits, so it runs once. Labels and rows give the size sent, and
+        rows the context and the size asked for."""
+        self.serve("ctx100352", BOOT_OK)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            b.chat([{"role": "user", "content": "w " * 100_000}], 1024)
+        self.assertEqual(e.exception.code, 400)
+        b.stop()
+        labels, sessions, needles, rs = self.longgates("ctx100352")
+        self.assertEqual(labels, ["longctx 94K and 82K", "needle 94K", "needle at the window"])
+        self.assertEqual(sessions, [(98591, 115000, 100352), (85731, 100000, 100352)] * 2)  # cold, then follow-ups
+        self.assertEqual(needles, [(98591, [115000, 215000], 100352)])
+        self.assertGreater(rs[0]["prompt_tokens"], 0.9 * 100352)
+
+    def test_long_gates_keep_their_sizes(self):
+        """A server whose /props does not say its context, or whose context holds the long gates, gets their own
+        sizes; the rows record its context, if it says."""
+        for mode, n_ctx in (("ctx", None), ("ctx262144", 262144)):
+            with self.subTest(mode=mode):
+                labels, sessions, needles, _ = self.longgates(mode)
+                self.assertEqual(labels, ["longctx 110K and 96K", "needle 110K", "needle 206K", "needle at the window"])
+                self.assertEqual(sessions, [(115000, 115000, n_ctx), (100000, 100000, n_ctx)] * 2)
+                self.assertEqual(needles, [(115000, [115000], n_ctx), (215000, [215000], n_ctx)])
+
+    def test_long_gates_between(self):
+        """A context that holds the smaller needle but not the larger cuts only the larger, and the needle at a
+        --ctx-size over 250K records the context the server serves."""
+        labels, sessions, needles, _ = self.longgates("ctx131072", "--ctx-size", "300000")
+        self.assertEqual(labels, ["longctx 110K and 96K", "needle 110K", "needle 125K", "needle 293K"])
+        self.assertEqual(sessions, [(115000, 115000, 131072), (100000, 100000, 131072)] * 2)
+        self.assertEqual(needles[:2], [(115000, [115000], 131072), (130691, [215000], 131072)])
+        self.assertEqual(needles[2][2], 131072)
 
 
 def rows(text):

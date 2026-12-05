@@ -99,14 +99,14 @@ The other steps. Their times are the sibling repo's on Inkling 2 Mini
 | Step | What it measures | Output | Time |
 |---|---|---|---|
 | `warm:CONFIG` | The speed panel, unscored: no ledger row. Run it first in a window | the log | ~17 min |
-| `gates:CONFIG` | 16 graded follow-ups, OpenCode-shaped follow-ups, 20 sampled answers read for odd characters, two long cached sessions, needles at about 110K and 206K tokens and, with `--ctx-size` over 250K, about 7K under the window, with a follow-up each; a `mem` row after each gate | `out/gates-NAME.jsonl` | ~95 min |
+| `gates:CONFIG` | 16 graded follow-ups, OpenCode-shaped follow-ups, 20 sampled answers read for odd characters, two long cached sessions of about 110K and 96K tokens and needles at about 110K and 206K, each cut to fit the server's context, and, with `--ctx-size` over 250K, a needle about 7K under the window, with a follow-up each; a `mem` row after each gate | `out/gates-NAME.jsonl` | ~95 min |
 | `longgates:CONFIG` | Only the long sessions and the needles | `out/gates-NAME.jsonl` | ~70 min |
 | `odd:CONFIG[:N]` | Out-of-script characters in N coding answers (40 by default) at the server's default effort and sampling: a direct count of random tokens | `out/odd-NAME.jsonl` | ~40 min |
 | `grow:CONFIG:TARGET[:restart]` | One conversation grown by 50K-token turns of `out/corpus/grow.txt` to TARGET tokens (such as `720k`), with a decode probe each ~95K, then the needles planted in its first turn, a server restart and its next follow-up with `restart`, and a turn past `--ctx-size` that must be refused | `out/grow-NAME.jsonl` | hours |
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
 | `kld:CONFIG` | Teacher-forced top-20 logprobs from `/v1/completions` with `echo`, by upstream's `tests/inkling2_kld.py`, over `out/corpus/kld/`: its eight files cut to 6,000 characters, then two of them to 100,000 | `out/kld/NAME.short.json`, `out/kld/NAME.long.json` | - |
-| `kvmem:CONFIG` | KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique prompt of about 64K tokens, and after a follow-up that grows the same session to about 128K | `out/kvmem-NAME.jsonl` | - |
+| `kvmem:CONFIG` | KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique prompt of about 64K tokens, less when two would not fit the server's context, and after a follow-up that doubles the same session | `out/kvmem-NAME.jsonl` | - |
 | `probe` | This GPU's FP16 matrix-multiply peak and read bandwidth, with no server | `out/probe.jsonl` | - |
 
 `python3 bench/bench.py kldcompare REF NAME` runs upstream's `compare` on
@@ -120,15 +120,19 @@ part of an older one to compare.
 
 `kvmem:` cuts both prompts with the pack's tokenizer before the idle read,
 sends each with one token out and thinking off, and reads memory once 5
-one-second reads lie within 32 MiB. `bytes_per_token` is the slope of the
-GPU's in-use memory from 64K to 128K, so a cost fixed per session cancels.
-The row also gives the slope from idle, which holds that fixed cost; the
-64K-to-128K slopes of MLX's active memory (`/props` `active_bytes`, without
+one-second reads lie within 32 MiB. Each prompt is 64K tokens, or
+(`n_ctx` - 2,048) / 2 when that is less, with `n_ctx` the server's context
+from `/props` and 2,048 for the template, the asks, the reply and each cut's
+1%: 49,152 at the 100,352 the 8-bit pack gets on a 64 GB M1 Max. The row gives both, as `n_ctx` and
+`tokens_per_prompt`. `bytes_per_token` is the slope of the GPU's in-use
+memory from the first reading to the grown one, so a cost fixed per session
+cancels. The row also gives the slope from idle, which holds that fixed
+cost; the same slopes of MLX's active memory (`/props` `active_bytes`, without
 MLX's pool of freed buffers or other processes) and of the server's own KV
 count (`kv_cache_bytes`); each reading's `/props` memory; and THEORY.md's
 21,120 B (BF16 KV) and 11,520 B (8-bit KV). The hot prefix cache stays on,
 as the config serves, since it is what keeps a finished request's KV to
-read, so a slope can count the session twice when the cache keeps the 64K
+read, so a slope can count the session twice when the cache keeps the first
 entry beside the grown one. `doubts` lists what the run shows of that and
 the rest: a reading missing or unsettled, a follow-up that re-read the
 first prompt, in-use memory and the KV count growing apart, or a KV count
@@ -164,9 +168,24 @@ the sibling repo's, set on Inkling 2 Mini: until runs here confirm them
 | `grow` | the session reaches TARGET, every code is found, the code survives the restart, and the turn past `--ctx-size` is refused within 60 s |
 
 A needle's `ttft_s` and a long session's `cold_s` are times to the first
-token. With no `--ctx-size` the server takes the pack's own window, so the
+token. With no `--ctx-size` the server sizes its context by memory, so the
 needle under the window and `grow`'s turn past it run only when a config
 sets one.
+
+The two long sessions and the 110K and 206K needles fit the context the
+server serves, `/props` `default_generation_settings.n_ctx`, read once it is
+up and logged: 100,352 tokens for the 8-bit pack on a 64 GB M1 Max without
+`--ctx-size`. Each prompt's corpus text stays `LONG_ROOM` (6,000) tokens
+under it, so every request, a follow-up and its 1,024 tokens out included,
+fits with about 3.8K to spare. The two sessions shrink alike, so they stay
+apart, and each needle is cut to fit; two needles cut to one size, or to one
+label, run once. At 100,352 that is sessions of about 94K and 82K tokens and
+one needle of about 94K. A gate's label gives the size in tokens. Its rows
+give `tokens`, the target the corpus was cut at (3.1 characters each, so
+about 4% more than the tokens sent), `n_ctx`, and `unfitted`, the target it
+was cut from: a number for a session, and a list for a needle, of every
+target it stands for. A server whose `/props` gives no `n_ctx` gets the
+110K, 96K and 206K sizes.
 
 ## The method
 
