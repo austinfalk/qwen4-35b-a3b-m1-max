@@ -1139,16 +1139,17 @@ METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_char
            ("depth_0", True), ("depth_1", True), ("startup_s", False),
            ("drafted_per_round", True), ("copy_per_round", True)]
 TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may name in `targets`
-# Each metric's run-to-run noise: its standard deviation over its mean across runs of one setup. PROVISIONAL: these
-# are the sibling inkling-2-mini-m1-max repo's values, measured on Inkling 2 Mini, standing in until `bench.py noise`
-# over this repo's control runs replaces them. The mechanism metrics have none until then, so none can gain. While
-# NOISE_PROVISIONAL, compare's verdict reads PROVISIONAL and plan says so: no change is kept or rejected on it.
-NOISE_PROVISIONAL = True
-NOISE_SOURCE = "the sibling inkling-2-mini-m1-max repo's, measured on Inkling 2 Mini"
-NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
-         "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
-         "c4_aggregate": 0.037, "p3k_med": 0.045, "p10k_med": 0.037, "p30k_med": 0.021, "follow_p3k_s": 0.018,
-         "follow_p10k_s": 0.0, "follow_p30k_s": 0.010, "depth_0": 0.025, "depth_1": 0.015, "startup_s": 0.072}
+# Each metric's run-to-run noise: its standard deviation over its mean across runs of one setup, from `bench.py noise`
+# over this repo's control runs (NOISE_SOURCE). While NOISE_PROVISIONAL, compare's verdict reads PROVISIONAL and plan
+# says so: no change is kept or rejected on it.
+NOISE_PROVISIONAL = False
+NOISE_SOURCE = ("6 control runs of window w1b on 2026-12-05, stock 26.12.1, the original pack, while a 112 GB download "
+                "ran beside them")
+NOISE = {"greedy_med": 0.007, "t1_med": 0.014, "t1_tot": 0.01, "edit_chars_med": 0.012, "think_med": 0.02,
+         "think_tot": 0.014, "thinkdef_med": 0.008, "thinkdef_tot": 0.009, "c2_aggregate": 0.005,
+         "c4_aggregate": 0.005, "p3k_med": 0.013, "p10k_med": 0.005, "p30k_med": 0.003, "follow_p3k_s": 0.027,
+         "follow_p10k_s": 0.669, "follow_p30k_s": 0.574, "startup_s": 0.058, "depth_0": 0.034, "depth_1": 0.039,
+         "drafted_per_round": 0.012, "copy_per_round": 0.02}
 LOSS_BAR = 0.03
 Z = 2.0          # standard errors: the smallest change the rule resolves is Z * noise * sqrt(1/n1 + 1/n2)
 EFFECT = 0.03    # the change compare and plan size runs for, unless told another

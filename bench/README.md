@@ -211,39 +211,39 @@ none): the tok/s or mechanism metrics the change is for.
   accepted trade written before the PR opens), `REJECT` (a loss, no gain),
   `CONFIRM` (the one loss is weak and off target: rerun that workload with
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
-  `NEUTRAL` (neither). While the noise is provisional, below, every verdict
+  `NEUTRAL` (neither). While `NOISE_PROVISIONAL` is set, every verdict
   reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
   rejected on another model's noise.
 
-**The noise is provisional.** `NOISE` in `bench.py`, and the table below,
-are the sibling repo's values, measured on Inkling 2 Mini, standing in
-until `bench.py noise` over this repo's control runs replaces them
-*(not yet)*. They size windows; they are no evidence about Qwen4, so while
-`NOISE_PROVISIONAL` is set, `compare` gives only provisional verdicts and
-`plan` says so first. Run three or more control runs early in the first
-window, then `bench.py noise` over them: it prints the `NOISE` line to
-paste in. The mechanism metrics have no noise row until then, so no
-mechanism target can gain. The runs an arm that resolve 3%
-(`bench.py plan 3%`), at that noise:
+**The noise.** `NOISE` in `bench.py`, and the table below, are this
+repo's: `bench.py noise` over the 6 control runs of window w1b
+(2026-12-05, stock 26.12.1, the original pack at release defaults). A 112
+GB download ran beside those runs, so the table may overstate the noise a
+little, which makes the rule harder to pass and to fail, not easier. Measure
+it again over a later window's controls and paste the new line in. The
+follow-up times jump from about 0.16 s to 0.5 s in one run of six, so their
+noise is too large to resolve any change: they decide nothing. The runs an
+arm that resolve 3% (`bench.py plan 3%`), at that noise:
 
-| Metric | Noise (provisional) | Runs an arm for 3% |
+| Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 1.1%, 0.9% | 2 |
-| `t1_tot` | 2.0% | 4 |
-| `edit_chars_med` | 2.5% | 6 |
-| `thinkdef_med`, `thinkdef_tot` | 2.9%, 2.6% | 8, 7 |
-| `think_med`, `think_tot` | 5.0%, 2.6% | 23, 7 |
-| `c2_aggregate`, `c4_aggregate` | 4.0%, 3.7% | 15, 13 |
-| `p3k_med`, `p10k_med`, `p30k_med` | 4.5%, 3.7%, 2.1% | 18, 13, 4 |
-| `depth_0`, `depth_1` | 2.5%, 1.5% | 6, 2 |
-| `drafted_per_round`, `copy_per_round` | none yet | - |
+| `greedy_med`, `t1_med` | 0.7%, 1.4% | 2 |
+| `t1_tot` | 1.0% | 2 |
+| `edit_chars_med` | 1.2% | 2 |
+| `thinkdef_med`, `thinkdef_tot` | 0.8%, 0.9% | 2 |
+| `think_med`, `think_tot` | 2.0%, 1.4% | 4, 2 |
+| `c2_aggregate`, `c4_aggregate` | 0.5%, 0.5% | 2 |
+| `p3k_med`, `p10k_med`, `p30k_med` | 1.3%, 0.5%, 0.3% | 2 |
+| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 2.7%, 67%, 57% | 7, more than any window |
+| `depth_0`, `depth_1` | 3.4%, 3.9% | 11, 14 |
+| `drafted_per_round`, `copy_per_round` | 1.2%, 2.0% | 2, 4 |
 
 At those runs a real 3% change passes about half the time; twice the runs
 make it about 80%.
 
 **Drafting changes.** Judge a change to drafting or verify on `thinkdef` at
-the default effort, with `drafted_per_round` as its target once it has a
-noise row, and size the window with `bench.py plan`.
+the default effort, with `drafted_per_round` as its target, and size the
+window with `bench.py plan`.
 
 **A direct check.** Every window includes a check that observes what the
 candidate claims to change.
@@ -270,7 +270,7 @@ do it when you plan the window), or *(not yet)*.
 | Warm up with one unscored full panel | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the base and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
 | Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
-| Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | *(not yet)*; the provisional verdicts are done |
+| Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | done: w1b's 6 control runs |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
@@ -302,7 +302,7 @@ line is the verdict.
 `bench.py plan EFFECT [WORKLOAD...]` prints the runs an arm that resolve
 EFFECT for each workload or metric, and the window's length in full panels.
 `bench.py noise ROW...` prints each metric's noise across rows of one
-setup: run it over control runs to replace the provisional `NOISE`.
+setup: run it over control runs to measure `NOISE` again.
 
 Until the client workloads exist, test a change to client behaviour by hand.
 Work on a real task in one OpenCode or pi session past 64K tokens of context.

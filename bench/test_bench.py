@@ -1984,10 +1984,10 @@ class KeepRule(unittest.TestCase):
         self.assertIn("NOISE_PROVISIONAL = False", out)
 
     def test_noise_rows_are_known(self):
-        """Every noise row of the real table names a metric, and every metric but the mechanism ones has a row."""
-        names = {m for m, _ in b.METRICS}
-        self.assertLessEqual(set(self.saved[0]), names)
-        self.assertEqual(names - set(self.saved[0]), set(b.MECHANISM))
+        """Every metric has a row in the real table, measured here, the mechanism ones included, and no row names
+        anything else."""
+        self.assertEqual(set(self.saved[0]), {m for m, _ in b.METRICS})
+        self.assertFalse(self.saved[1])
 
 
 if __name__ == "__main__":
