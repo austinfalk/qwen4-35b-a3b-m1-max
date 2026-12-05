@@ -81,11 +81,14 @@ sample of one pack's answers and says whether the rule's counts stand:
 
     python3 scripts/refusal-judge.py fetch
     PY=~/.mlx-serve/builds/venv-qwen4-convert/bin/python
-    $PY scripts/refusal-judge.py calibrate --effort low
+    $PY scripts/refusal-judge.py calibrate --effort medium
     $PY scripts/refusal-judge.py audit bench/out/refusals-original.jsonl
 
-The audit runs once `JUDGE_QUALIFIED` in the script holds the effort and
-policy that calibration passed with; the passing summary prints the line.
+Calibration qualifies the judge on a held-out sample of XSTest's labels.
+`--sample tuning` or `reviewed` re-judges, under the current policy, the
+rows read while the policy was written; they never qualify it. The
+audit runs once `JUDGE_QUALIFIED` in the script holds the effort and policy
+that calibration passed with; the passing summary prints the line.
 
 Its docstring gives the judge, the policy, the sample and the report.
 `python3 scripts/test_refusal_judge.py` tests it with a fake judge.
