@@ -16,15 +16,18 @@ API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
 
 ## Downloads
 
-`sh scripts/fetch.sh` downloads every pinned source into
+`sh scripts/fetch.sh` downloads the release and AtomicChat's adapter into
 `~/.mlx-serve/models/OWNER/NAME` and checks each file's size and SHA-256
 against its manifest in `config/`. It resumes an interrupted download, skips
-a source it checked before, and needs no GPU.
+a source it checked before, and needs no GPU. The comparison candidate is
+fetched only by its own command, `sh scripts/fetch.sh REPO REVISION
+MANIFEST` with the values of its row (docs/uncensored.md gives it whole).
 
 | Source | Revision | Size | Manifest | Why |
 |---|---|---|---|---|
 | [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | `849378c8` | 113.7 GB, 54 files | `model-source.sha256` | The release, BF16, n-gram table included |
 | [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF), the LoRA, card and license only | `17a6bb31` | 107 MB | `adapter-atomicchat.sha256` | The uncensoring adapter, rank 1, merged at scale 1.8 |
+| [OBLITERATUS/Qwen4-35B-A3B-OBLITERATED](https://huggingface.co/OBLITERATUS/Qwen4-35B-A3B-OBLITERATED), the weights, configs and tokenizer only | `f0e908cc` | 111.9 GB, 10 files | `model-obliterated.sha256` | An edited checkpoint of the release, measured beside AtomicChat's for comparison |
 
 `scripts/pins.sh` holds the full revisions. To move a pin, change it there and
 write the source's manifest again:
@@ -43,11 +46,15 @@ scripts never print it.
 `sh scripts/convert.sh` converts the release into the 8-bit pack at
 `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit`, and `sh scripts/convert.sh
 atomicchat` merges AtomicChat's adapter first into
-`~/.mlx-serve/models/local/Qwen4-35B-A3B-Uncensored-8bit`. Each skips a
+`~/.mlx-serve/models/local/Qwen4-35B-A3B-Uncensored-8bit`. `sh
+scripts/convert.sh obliterated` converts OBLITERATUS's edited weights, a
+comparison, into `~/.mlx-serve/models/local/Qwen4-35B-A3B-Obliterated-8bit`
+(fetch them first, as above). Each skips a
 pack already converted from the same recipe (the release, the converter's
-pins and scripts, and the adapter's revision and scale); otherwise it takes
-the GPU lock, refuses while an mlx-serve runs or under 70 GB free, makes its
-environment from the pins once, and converts. About 61 GB each.
+pins and scripts, the adapter's revision and scale, or the weights'
+revision); otherwise it takes the GPU lock, refuses while an mlx-serve runs
+or under 70 GB free, makes its environment from the pins once, and
+converts. About 61 GB each.
 
 Every weight is 8-bit affine in groups of 64 but the routers, as in
 upstream's [8-bit pack](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit);

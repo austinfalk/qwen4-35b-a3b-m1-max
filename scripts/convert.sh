@@ -4,12 +4,15 @@
 #     sh scripts/convert.sh               the original: local/Qwen4-35B-A3B-8bit
 #     sh scripts/convert.sh atomicchat    AtomicChat's adapter merged first:
 #                                         local/Qwen4-35B-A3B-Uncensored-8bit
+#     sh scripts/convert.sh obliterated   OBLITERATUS's weights for the release's, a
+#                                         comparison: local/Qwen4-35B-A3B-Obliterated-8bit
 #
 # Skips a pack already converted from the same recipe: the release, the
 # converter's pins, the converter's own scripts and, for a merge, the adapter's
-# revision and scale. Otherwise it takes the GPU lock (the conversion runs on
-# the GPU), refuses while an mlx-serve runs or the disk is short, makes the
-# converter's environment from scripts/pins.sh once, and converts.
+# revision and scale, or for edited weights their revision. Otherwise it takes
+# the GPU lock (the conversion runs on the GPU), refuses while an mlx-serve runs
+# or the disk is short, makes the converter's environment from scripts/pins.sh
+# once, and converts.
 # scripts/convert.py says what the conversion does.
 set -eu
 LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,6 +25,7 @@ case ${1:-} in
 '')
 	name=Qwen4-35B-A3B-8bit
 	scripts=$(shasum -a 256 <"$LLM_REPO/scripts/convert.py" | cut -c1-64)
+	extra=
 	set --
 	;;
 atomicchat)
@@ -31,13 +35,23 @@ atomicchat)
 	pinned=$(awk -v f="$ADAPTER_AC_FILE" '$3 == f {print $1}' "$LLM_REPO/config/adapter-atomicchat.sha256")
 	[ -n "$pinned" ] || die "config/adapter-atomicchat.sha256 lists no $ADAPTER_AC_FILE"
 	scripts=$(cat "$LLM_REPO/scripts/convert.py" "$LLM_REPO/scripts/merge-uncensoring.py" | shasum -a 256 | cut -c1-64)
+	extra=", \"adapter\": \"$ADAPTER_AC_REVISION\", \"scale\": $ADAPTER_AC_SCALE"
 	set -- --merge "$adapter" --scale "$ADAPTER_AC_SCALE" --merge-sha256 "$pinned"
 	;;
-*) die "usage: sh scripts/convert.sh [atomicchat]" ;;
+obliterated)
+	name=Qwen4-35B-A3B-Obliterated-8bit
+	weights=$MODELS/$CANDIDATE_OB_REPO
+	[ -f "$weights/.verified-$CANDIDATE_OB_REVISION" ] \
+		|| die "OBLITERATUS's weights are not downloaded and checked: sh scripts/fetch.sh $CANDIDATE_OB_REPO $CANDIDATE_OB_REVISION config/model-obliterated.sha256"
+	scripts=$(shasum -a 256 <"$LLM_REPO/scripts/convert.py" | cut -c1-64)
+	extra=", \"weights\": \"$CANDIDATE_OB_REVISION\""
+	set -- --weights "$weights"
+	;;
+*) die "usage: sh scripts/convert.sh [atomicchat|obliterated]" ;;
 esac
 [ -f "$LLM_SOURCE_DIR/.verified-$LLM_SOURCE_REVISION" ] || die "the release is not downloaded and checked: sh scripts/fetch.sh"
 dst=$MODELS/local/$name
-recipe="{\"release\": \"$LLM_SOURCE_REVISION\", \"mlx\": \"$MLX_VERSION\", \"mlx_lm\": \"$MLXLM_COMMIT\", \"transformers\": \"$TRANSFORMERS_VERSION\", \"scripts_sha256\": \"$scripts\"${2:+, \"adapter\": \"$ADAPTER_AC_REVISION\", \"scale\": $ADAPTER_AC_SCALE}}"
+recipe="{\"release\": \"$LLM_SOURCE_REVISION\", \"mlx\": \"$MLX_VERSION\", \"mlx_lm\": \"$MLXLM_COMMIT\", \"transformers\": \"$TRANSFORMERS_VERSION\", \"scripts_sha256\": \"$scripts\"$extra}"
 
 step "$name"
 # Every key of this recipe must hold the same value in the pack's .converted.

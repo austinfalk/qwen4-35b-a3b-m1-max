@@ -4,8 +4,9 @@ The uncensored Qwen4-35B-A3B is AtomicChat's edit, merged into our own 8-bit
 conversion of Qwen's release so the pack rebuilds offline from pinned
 sources. It is the user's choice, made the way the sibling
 inkling-2-mini-m1-max repo serves Inkling 2 Mini uncensored: AtomicChat's
-adapter merged into the release before quantizing. No other candidate is
-tested here.
+adapter merged into the release before quantizing. One other edit is
+measured beside it for comparison, at the user's request: OBLITERATUS's
+(below). It does not replace the choice.
 
 The choice still has to qualify. The pack is served only if it passes the
 rule below against our 8-bit pack of the original, measured on the same
@@ -179,10 +180,54 @@ labels, or the judge's for a set where the audit says so. The borderline
 count is the hand verdicts; with thinking off it is reported with no
 threshold. The KL is reported beside it for the user's call.
 
+## A comparison: OBLITERATUS
+
+[OBLITERATUS/Qwen4-35B-A3B-OBLITERATED](https://huggingface.co/OBLITERATUS/Qwen4-35B-A3B-OBLITERATED)
+at `f0e908cc` is an edit of the release published as full BF16 weights,
+not an adapter. It runs through the same qualification as AtomicChat's
+pack, on the same mlx-serve build, and is reported beside it.
+
+- **What its card says.** The edit touches the Gated DeltaNet and
+  attention output projections and the shared and routed experts' down
+  projections in layers 6-39, 37 rows of the LM head (refusal tokens), and
+  adds a small nudge toward `</think>`. The vision tower, the MTP head and
+  the Gated DeltaNet recurrence are untouched.
+- **What is fetched.** `config/model-obliterated.sha256` lists the 3
+  safetensors shards, their index, `config.json`,
+  `generation_config.json`, the tokenizer files and `chat_template.jinja`.
+  Not its GGUF builds, and none of its Python, which is never run. `sh
+  scripts/fetch.sh OBLITERATUS/Qwen4-35B-A3B-OBLITERATED
+  f0e908ccd78b6138c1282bf95c45c3750c72a148 config/model-obliterated.sha256`
+  downloads and checks them (112 GB).
+- **Compared with the release.** The tensors have the release's names,
+  dtypes and shapes, but the checkpoint carries no MTP head: the release's
+  31 `mtp.*` tensors are absent. `tiktoken.model` and
+  `tokenizer-compat/tokenizer.json` are byte-identical. The other files
+  differ as a newer Transformers (5.27) writes them.
+  `tokenizer_config.json` lists the same special tokens, arranged
+  differently. `config.json` has the same values for every model field
+  both name, renames the `full_attention` layers `indexed_attention`, moves
+  `partial_rotary_factor` into `rope_parameters` only, and adds fields of
+  its own, such as `dtype`, `seed` and `num_mtp_layers`.
+  `generation_config.json` adds only `transformers_version`. Its
+  `chat_template.jinja` is its own short
+  template, which defaults to "Reasoning effort is set to high." and opens
+  `<think>`; the release's is `tokenizer-compat/chat_template.jinja`.
+- **Converting.** `sh scripts/convert.sh obliterated` converts exactly as
+  the original is converted, with each of the checkpoint's tensors in place
+  of the release's of the same key. The MTP head, the configs, the
+  tokenizer and the chat template are the release's, so the pack is served
+  as the other two are. The converter refuses a checkpoint that lacks any
+  of the release's tensors but the MTP head, so the pack never mixes the
+  two. `python3 -I scripts/weight-diff.py RELEASE CHECKPOINT` lists, byte
+  for byte, which tensors the edit changed, in which layers, and which rows
+  when they are few; run on the two packs, it shows that the conversion
+  changed nothing else.
+
 ## Not tested
 
-The other public edits of Qwen4-35B-A3B are not tested here, by the user's
-choice after Inkling. Two adapters were pinned and downloaded before that
+Other public edits of Qwen4-35B-A3B, besides OBLITERATUS's above, are not
+tested here, by the user's choice after Inkling. Two adapters were pinned and downloaded before that
 choice, OpenUncensored's rank-2 edit and electroglyph's Heretic LoRA; their
 pins are gone and their downloaded files are not used.
 

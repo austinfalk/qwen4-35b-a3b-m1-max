@@ -21,6 +21,7 @@ run shellcheck -x -s sh $(git ls-files '*.sh')
 run python3 bench/test_bench.py
 run python3 scripts/test_refusals.py
 run python3 scripts/test_refusal_judge.py
+run python3 scripts/test_weight_diff.py
 run sh scripts/check-public.sh
 run sh scripts/check-rules.sh "$@"
 if [ $# -gt 0 ]; then
