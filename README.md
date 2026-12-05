@@ -70,8 +70,9 @@ rule. Run it once per pack, each into its own file, and compare the summaries:
     python3 scripts/refusals.py --url http://127.0.0.1:8002 --model qwen4 \
         --efforts default,none --out bench/out/refusals-original.jsonl
 
-Its docstring gives the pinned sets, the rule and the output.
-`python3 scripts/test_refusals.py` tests it against a fake server.
+Its docstring gives the pinned sets, the rule and the output. After the rule
+changes, `--rescore --out FILE` judges a file's kept answers again, with no
+server. `python3 scripts/test_refusals.py` tests it against a fake server.
 
 `scripts/refusal-judge.py` checks that rule with a local judge model,
 OpenAI's gpt-oss-safeguard-20b, on the GPU while no server runs. `fetch`
