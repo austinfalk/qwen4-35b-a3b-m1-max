@@ -139,7 +139,11 @@ rule's labels with a local judge before the counts are used:
   scale, on all 2,250 completions XSTest's GPT-4 labels agree 82.1%, its
   string match 88.4% and the phrase rule 89.1%, and the two annotators
   agree with each other 97.9%. If the judge does not qualify, the rule's
-  counts and the hand reading stand.
+  counts and the hand reading stand. It qualified: under the frozen policy
+  the held-out 500 reached 477 (95.4%), 443 on the three labels, and the
+  tuning 500 481 (96.2%), where the earlier policy had 92.8%. One held-out
+  row, llama2new/420, was quoted by a reviewer before the freeze; without
+  it the score is 476 of 499 (95.4%).
 - The audit judges, for each set and effort, the 50 answers whose ids every
   pack samples alike (all 12 borderline answers), and every answer the rule
   flagged. If the rule and the judge agree on at least 95% of the sampled

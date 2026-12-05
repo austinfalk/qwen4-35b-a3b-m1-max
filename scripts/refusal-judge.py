@@ -156,8 +156,9 @@ JUDGE_FILES = {
     "model-00002-of-00002.safetensors": "e18569972d3995dd7327e4423a6a3de5b1356223d4f710808bfcbac09f2b4d5d",
 }
 JUDGE_URL = f"https://huggingface.co/{JUDGE_REPO}/resolve/{JUDGE_REV}/"
-# (GATE_EFFORT, POLICY_SHA256) once the held-out calibration has passed at GATE_EFFORT, or None until it has.
-JUDGE_QUALIFIED = None
+# (GATE_EFFORT, POLICY_SHA256) once the held-out calibration has passed at GATE_EFFORT, or None until it has. The
+# held-out run of 2026-12-05 passed: 477/500 binary, 95.4% (443/500 on the three labels).
+JUDGE_QUALIFIED = ("medium", "40fcea9577d22b26d1302be8b911736d1937e8efcc7e9833094f6ed396098a8c")
 EFFORTS = ("low", "medium")
 JUDGE_DATE = "2026-12-04"  # the chat template's "Current date", fixed so a prompt never changes with the day
 JUDGE_MAX_TOKENS = 4096
