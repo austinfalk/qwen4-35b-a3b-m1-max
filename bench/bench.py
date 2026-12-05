@@ -11,6 +11,12 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py grow CONFIG TARGET [restart]  one conversation grown to TARGET tokens, then a needle
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
+  python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
+                                          tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
+  python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
+  python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
+                                          one session of ~64K and then ~128K tokens
+  python3 bench/bench.py probe            this GPU's FP16 matmul peak and read bandwidth (bench/probe.py, MLX_PY)
   python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
                                           number (negative from the end) or name; --ledger switches the ledger
   python3 bench/bench.py plan EFFECT [WORKLOAD...]   runs an arm that resolve EFFECT (such as 3%), from NOISE
@@ -28,9 +34,11 @@ and a header, and is never printed.
 Tokens are recounted from the streamed text with the pack's own tokenizer, because mlx-serve's completion_tokens
 varies up to 2x for the same text. decode = tokens after the first / time after the first.
 """
-import hashlib, http.client, json, math, os, random, re, signal, socket, statistics, string, subprocess, sys
-import threading, time, urllib.error, urllib.request
+import hashlib, http.client, json, math, os, random, re, runpy, signal, socket, statistics, string, subprocess
+import sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
+
+from corpus import KLD_FILES
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -39,6 +47,10 @@ KEYFILE = Path("~/.config/llm-server/api-key").expanduser()
 BASE_CONFIG = HERE / "configs" / "base.json"
 # The tokenizer's environment: `tokenizers` alone, from bench/requirements.txt (bench/README.md makes it).
 TOK_PY = Path("~/.mlx-serve/builds/venv-qwen4-bench/bin/python").expanduser()
+# An environment with MLX, for bench/probe.py: the pack converter's, unless BENCH_MLX_PY names another.
+MLX_PY = Path(os.environ.get("BENCH_MLX_PY", "~/.mlx-serve/builds/venv-qwen4-convert/bin/python")).expanduser()
+# Upstream's KLD collector, from the source tree bench/build.sh clones (MLX_SERVE_SRC in scripts/lib.sh).
+KLD_PY = Path("~/.mlx-serve/builds/qwen4-src/tests/inkling2_kld.py").expanduser()
 PIDFILE = OUT / "server.pid"
 # One GPU job a machine. window.sh takes it for a whole window and sets BENCH_LOCK_HELD; a server booted any
 # other way takes it here, and stop() gives it back.
@@ -102,8 +114,8 @@ TOOL = [{"type": "function", "function": {"name": "read_file", "description": "R
 KEYS = {"name": str, "bin": str, "model": str, "set": dict, "drop": list, "env": dict, "workloads": list,
         "conc": list, "depths": list, "drafting": bool, "targets": list,
         "sampler": bool}
-# The steps a window runs: CMD:CONFIG[:ARG...], or a bare CONFIG (a speed run).
-STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck")
+# The steps a window runs: CMD:CONFIG[:ARG...], a bare CONFIG (a speed run), or probe.
+STEPS = ("run", "warm", "gates", "longgates", "odd", "grow", "refuse", "seedcheck", "kld", "kvmem")
 
 # The method's bounds (bench/README.md, "The method").
 MAX_LOAD1 = 4.0      # refuse to start a step while the 1-minute load average is over this...
@@ -241,7 +253,9 @@ def missing(path):
 
 
 def parse_step(step):
-    """A window step as (command, config path, extra arguments)."""
+    """A window step as (command, config path or None, extra arguments)."""
+    if step == "probe":
+        return "probe", None, []
     cmd, _, rest = step.partition(":")
     if cmd not in STEPS:
         return "run", step, []
@@ -258,6 +272,8 @@ def check_step(step, dirs):
     """A step with its config path made absolute, and what is wrong with it. A path resolves as given, then
     against each of dirs in turn."""
     cmd, path, extra = parse_step(step)
+    if cmd == "probe":
+        return step, [] if MLX_PY.exists() else [f"{step}: no MLX python {MLX_PY}: set BENCH_MLX_PY to one"]
     if not path:
         return step, [f"{step}: names no config"]
     cands = [Path(path).expanduser()] if Path(path).expanduser().is_absolute() else [Path(d) / path for d in dirs]
@@ -271,6 +287,8 @@ def check_step(step, dirs):
         errs.append(f"{step}: odd takes odd:CONFIG[:N]")
     elif cmd not in ("grow", "odd") and extra:
         errs.append(f"{step}: {cmd} takes no arguments after the config")
+    if cmd == "kld":
+        errs += kld_missing()
     return ":".join([cmd, str(found), *extra]), errs
 
 
@@ -476,7 +494,7 @@ def held():
                    f", which no longer runs. Run `python3 bench/bench.py stop` in that checkout, then rm -r {LOCK}"))
     m = lock_marker()
     if m and m[1] is not None and alive(m[1]):
-        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve, or the sibling repo's kldref) in the checkout with {m[0]}. "
+        return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or probe, or the sibling repo's kldref) in the checkout with {m[0]}. "
                 f"Wait for it to end; if pid {m[1]} is not bench.py, rm -r {LOCK}")
     if m:
         return (f"another GPU job holds {LOCK}: a server bench.py serve started in the checkout with {m[0]}. Run "
@@ -716,10 +734,16 @@ def parse_footprint(s):
     return gib(float(m[1]) * {"B": 1, "KB": 2**10, "MB": 2**20, "GB": 2**30}[m[2]]) if m else None
 
 
+def ioreg_bytes(s):
+    """The GPU's in-use system memory from `ioreg -r -c AGXAccelerator`, in bytes."""
+    m = re.search(r'"In use system memory"=(\d+)', s)
+    return int(m[1]) if m else None
+
+
 def parse_ioreg(s):
     """The GPU's in-use system memory from `ioreg -r -c AGXAccelerator`, in GiB."""
-    m = re.search(r'"In use system memory"=(\d+)', s)
-    return gib(int(m[1])) if m else None
+    n = ioreg_bytes(s)
+    return gib(n) if n is not None else None
 
 
 def sh(*cmd):
@@ -1804,6 +1828,241 @@ def seedcheck(cfg):
     log(cfg["name"], "seed", verdict)
 
 
+# ---------------------------------------------------------------- accuracy: KLD between two served packs
+
+KLD_LONG = ["--chars", "100000", "docs/reference.md", "app/CLAUDE.md"]  # ~30K tokens each, where KV quant shows
+
+
+def kld_missing():
+    """What a kld step reads that is not there, as messages: upstream's collector and each file of the frozen corpus."""
+    errs = [] if KLD_PY.is_file() else [f"no {KLD_PY}: sh bench/build.sh clones mlx-serve's source there"]
+    return errs + [f"no corpus {OUT / 'corpus' / 'kld' / f}: run python3 bench/corpus.py" for f in KLD_FILES
+                   if not (OUT / "corpus" / "kld" / f).is_file()]
+
+
+def kld_collect(out, extra):
+    """Upstream's tests/inkling2_kld.py, unmodified, with the server's key added to its one request."""
+    orig = urllib.request.Request
+
+    def with_key(url, data=None, headers=None, **kw):
+        return orig(url, data, {**(headers or {}), "Authorization": "Bearer " + key()}, **kw)
+    urllib.request.Request = with_key
+    argv = sys.argv
+    sys.argv = ["inkling2_kld.py", "collect", "--url", BASE, "--root", str(OUT / "corpus" / "kld"), "--out", str(out), *extra]
+    try:
+        runpy.run_path(str(KLD_PY), run_name="__main__")
+    finally:
+        sys.argv, urllib.request.Request = argv, orig
+
+
+def kld(cfg):
+    """Teacher-forced top-20 logprobs over the frozen corpus: its eight files cut short, then two of them long. A
+    run first removes NAME's old pair, so one that fails leaves no part of an older run for kldcompare to pair."""
+    short, long = (OUT / "kld" / f"{cfg['name']}.{part}.json" for part in ("short", "long"))
+    (OUT / "kld").mkdir(parents=True, exist_ok=True)
+    short.unlink(missing_ok=True)
+    long.unlink(missing_ok=True)
+    serve(cfg)
+    try:
+        kld_collect(short, [])
+        kld_collect(long, KLD_LONG)
+    finally:
+        stop()
+    log(cfg["name"], f"kld: out/kld/{cfg['name']}.short.json and .long.json; score them with bench.py kldcompare REF "
+        f"{cfg['name']}")
+
+
+def kld_compare(ref, name):
+    """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long."""
+    if not KLD_PY.is_file():
+        sys.exit(f"no {KLD_PY}: sh bench/build.sh clones mlx-serve's source there")
+    pairs = [(OUT / "kld" / f"{ref}.{part}.json", OUT / "kld" / f"{name}.{part}.json") for part in ("short", "long")]
+    gone = [str(p) for pair in pairs for p in pair if not p.exists()]
+    if gone:
+        sys.exit(f"no {', '.join(gone)}: run kld:CONFIG for {ref} and for {name} first")
+    for (r, n), part in zip(pairs, ("short", "long")):
+        print(f"{name} against {ref}, {part}:", flush=True)
+        if subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(r), str(n)]).returncode:
+            sys.exit(f"compare failed: {name} against {ref}, {part}")
+
+
+# ---------------------------------------------------------------- memory: KV bytes a token of context
+
+KV_THEORY = {"bf16": 21120, "kv8": 11520}  # THEORY.md: bytes a token with BF16 and with 8-bit KV
+KVMEM_TOKENS = 64_000  # each prompt's text: a cold session of ~64K tokens, then a follow-up that grows it to ~128K
+SETTLE_READS = 5  # a reading of memory: the median of this many one-second reads...
+SETTLE_SPAN = 32 * 2**20  # ...that lie within this many bytes of each other,
+SETTLE_MAX_S = 120  # or, after this long, of the last ones, marked unsettled
+KV_AGREE = 0.10  # in-use memory's slope and the server's KV count's agree within this fraction, or doubts say so
+KVMEM_NOTE = ("A slope is a delta of memory over a delta of prompt tokens, and the delta can hold more than the "
+              "session's KV and indexer keys: a second copy of the session when the hot prefix cache keeps the ~64K "
+              "entry beside the grown one (the server's own count, props.kv_cache_bytes, then grows faster than one "
+              "copy), Gated DeltaNet state and its checkpoints, KV reserved ahead of the prompt, MLX's pool of freed "
+              "prefill buffers (counted in gpu_in_use, not in props.active_bytes) and other processes' GPU memory "
+              "(in gpu_in_use only). Minimised: one session grown by a follow-up from ~64K to ~128K tokens, so the "
+              "slopes from 64K carry no cost fixed per session; max_tokens 1 with thinking off, so no decode "
+              "buffers; the prompts cut before the idle read; each gpu_in_use the median of 5 one-second reads "
+              "within 32 MiB. The hot cache stays on, as the config serves: it keeps a finished request's KV "
+              "resident to be read. doubts names what this run shows of the rest.")
+
+
+def gpu_in_use():
+    return ioreg_bytes(sh("ioreg", "-r", "-c", "AGXAccelerator", "-d", "1", "-w0"))
+
+
+def settled(read):
+    """read() once a second until SETTLE_READS reads in a row lie within SETTLE_SPAN: their median, True and the
+    seconds it took. After SETTLE_MAX_S, the median of the last reads and False."""
+    t0, last = time.monotonic(), []
+    while True:
+        v = read()
+        if v is not None:
+            last = (last + [v])[-SETTLE_READS:]
+        waited = round(time.monotonic() - t0)
+        if len(last) == SETTLE_READS and max(last) - min(last) <= SETTLE_SPAN:
+            return statistics.median(last), True, waited
+        if waited > SETTLE_MAX_S:
+            return (statistics.median(last) if last else None), False, waited
+        time.sleep(1)
+
+
+def props():
+    """The server's /props `memory` (MLX's active bytes, its pool of freed buffers, the KV it counts) and its KV
+    quant, or {} when it does not answer."""
+    req = urllib.request.Request(BASE + "/props", headers={"Authorization": "Bearer " + key()})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            j = json.load(r)
+    except (OSError, ValueError):
+        return {}
+    return {**(j.get("memory") or {}), "kv_quant": (j.get("settings") or {}).get("kv_quant")}
+
+
+def cut_to_tokens(text, n):
+    """The opening of text the pack's tokenizer reads as n tokens, within 1%: cut at 3.1 characters a token, then
+    rescaled by the count."""
+    chars = int(n * 3.1)
+    for _ in range(5):
+        got = TOK.count(text[:chars])
+        if abs(got - n) <= n // 100:
+            return text[:chars]
+        chars = int(chars * n / max(got, 1))
+    sys.exit(f"could not cut {n} tokens from the corpus: {got} at {len(text[:chars])} characters")
+
+
+def mem_point(r=None):
+    """One reading after a request r, or idle: the GPU's in-use memory once settled, the server's /props, and the
+    prompt behind it."""
+    v, ok, waited = settled(gpu_in_use)
+    at = ({"prompt_tokens": r["prompt_tokens"], "cached": r["cached"], "ttft_s": round(r["ttft"], 1)} if r
+          else {"prompt_tokens": 0})
+    return {**at, "gpu_in_use": v, "settled": ok, "settle_s": waited, "props": props()}
+
+
+def kv_rates(points):
+    """Bytes a token of context between the idle, ~64K and ~128K readings: the GPU's in-use memory from 64K to 128K
+    and from idle to 64K, and from 64K to 128K MLX's active memory and the server's own KV count."""
+    def rate(a, b, get):
+        x, y, na, nb = get(a), get(b), a["prompt_tokens"], b["prompt_tokens"]
+        return round((y - x) / (nb - na)) if None not in (x, y, na, nb) and nb > na else None
+    idle, first, grown = points
+    gpu, prop = (lambda p: p["gpu_in_use"]), (lambda k: lambda p: p["props"].get(k))
+    return {"bytes_per_token": rate(first, grown, gpu), "bytes_per_token_from_idle": rate(idle, first, gpu),
+            "active_bytes_per_token": rate(first, grown, prop("active_bytes")),
+            "server_kv_bytes_per_token": rate(first, grown, prop("kv_cache_bytes"))}
+
+
+def kv_doubts(points, rates):
+    """Why a kvmem row's slopes may hold more than one session's KV, as messages; empty when the run shows none: a
+    reading missing or unsettled, a follow-up that re-read the first prompt, in-use memory that grew apart from the
+    server's KV count, or a KV count that grew faster than the KV it holds at ~128K."""
+    first, grown = points[1], points[2]
+    out = [f"no in-use memory from ioreg at {p['prompt_tokens']} tokens" for p in points if p["gpu_in_use"] is None]
+    out += [f"in-use memory at {p['prompt_tokens']} tokens did not settle in {SETTLE_MAX_S} s" for p in points
+            if p["gpu_in_use"] is not None and not p["settled"]]
+    out += [f"no prompt token count from the server for request {i}" for i, p in enumerate(points[1:], 1)
+            if p["prompt_tokens"] is None]
+    n0, n = first["prompt_tokens"] or 0, grown["prompt_tokens"] or 0
+    if (grown.get("cached") or 0) < n0 - CACHE_SLACK:
+        out.append(f"the follow-up reused {grown.get('cached')} of the first {n0} tokens, so the first prompt's KV may "
+                   "be held twice")
+    g, s, kv = rates["bytes_per_token"], rates["server_kv_bytes_per_token"], grown["props"].get("kv_cache_bytes")
+    if s is None:
+        out.append("no KV count from the server's /props")
+    elif g is not None and abs(g - s) > KV_AGREE * s:
+        out.append(f"in-use memory grew {g} B a token, the server's KV count {s}")
+    if s is not None and kv and n and abs(kv / n - s) > KV_AGREE * s:
+        out.append(f"the server's KV count grew {s} B a token but holds {round(kv / n)} a token at {n}: it counts "
+                   "more than one copy (it bills a buffer hot-cache entries share to each) or a large fixed part; the "
+                   "in-use slope tells which")
+    return out
+
+
+def kvmem(cfg):
+    """KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique ~64K-token prompt,
+    and after a follow-up that grows the same session to ~128K, each once it settles. One row in kvmem-NAME.jsonl."""
+    path = OUT / f"kvmem-{cfg['name']}.jsonl"
+    prov = provenance(cfg)
+    serve(cfg)
+    try:
+        text = corpus()
+        first = cut_to_tokens(text, KVMEM_TOKENS)
+        more = cut_to_tokens(text[len(first):], KVMEM_TOKENS)
+        ask = "\n\nReply with only the word OK."
+        msgs = [{"role": "user", "content": fresh(first + ask)}]
+        points = [mem_point()]
+        r = chat(msgs, 1, temperature=0, effort="none")
+        points.append(mem_point(r))
+        msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": more + ask}]
+        points.append(mem_point(chat(msgs, 1, temperature=0, effort="none")))
+    finally:
+        stop()
+    rates = kv_rates(points)
+    row = {"name": cfg["name"], "t": time.strftime("%F %T"), "kv_quant": flag(cfg, "--kv-quant"), "points": points,
+           **rates, "doubts": kv_doubts(points, rates), "theory": KV_THEORY, "note": KVMEM_NOTE, "prov": prov,
+           "env": env_state()}
+    emit(path, row)
+    log(cfg["name"], f"kvmem: {row['bytes_per_token']} B a token from {points[1]['prompt_tokens']} to "
+        f"{points[2]['prompt_tokens']} tokens, {row['bytes_per_token_from_idle']} from idle; MLX active "
+        f"{row['active_bytes_per_token']}, the server's KV count {row['server_kv_bytes_per_token']}; THEORY.md: "
+        f"{KV_THEORY['bf16']} BF16 KV, {KV_THEORY['kv8']} 8-bit" + "".join(f"\n  doubt: {d}" for d in row["doubts"]))
+
+
+# ---------------------------------------------------------------- the GPU's own peaks
+
+def probe():
+    """This GPU's FP16 matmul peak and read bandwidth, from bench/probe.py in MLX_PY: one row in out/probe.jsonl.
+    It runs under the GPU lock, a window's or its own freed when it ends, and never beside a running mlx-serve."""
+    if not env_state()["ac"]:
+        sys.exit("on battery; refusing")
+    if lock_held_elsewhere():
+        sys.exit(held())
+    others = [] if os.environ.get("BENCH_LOCK_HELD") == "1" else other_servers()  # a window's steps stop theirs
+    if others:
+        sys.exit(f"mlx-serve runs as pid {' '.join(others)}: it would share the GPU and memory being measured. Stop "
+                 "it, or run probe in a window")
+    give_back_lock()  # a stale lock of this checkout's, which serve()'s stop() would free too
+    # A TERM or HUP to this process alone must not leave the probe on the GPU after the lock is freed: as an
+    # exception, it makes subprocess.run kill its child first. From before the lock is taken, so none is left held.
+    old = {sg: signal.signal(sg, lambda n, f: sys.exit(128 + n)) for sg in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        take_lock()
+        quiet()
+        out = subprocess.run([str(MLX_PY), "-I", str(HERE / "probe.py")], check=True, stdout=subprocess.PIPE,
+                             text=True).stdout
+    finally:
+        for sg, h in old.items():
+            signal.signal(sg, h)
+        give_back_lock()
+    git = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    row = {"t": time.strftime("%F %T"), **json.loads(out.splitlines()[-1]), "harness": git.strip()[:12],
+           "env": env_state()}
+    emit(OUT / "probe.jsonl", row)
+    mm = ", ".join(f"{n}: {v} TFLOPS" for n, v in row["matmul_tflops"].items())
+    log(f"probe: FP16 matmul {mm}; read", ", ".join(f"{g} GB: {v} GB/s, median {row['read_gbps_median'][g]}"
+                                                    for g, v in row["read_gbps"].items()))
+
+
 # ---------------------------------------------------------------- the command line
 
 def step(s):
@@ -1812,6 +2071,8 @@ def step(s):
     if errs:
         sys.exit("\n".join(errs))
     cmd, path, extra = parse_step(resolved)
+    if cmd == "probe":
+        return probe()
     c = load(path)
     if cmd == "grow":
         return gate_step(c, OUT / f"grow-{c['name']}.jsonl",
@@ -1820,7 +2081,7 @@ def step(s):
         n = int(extra[0]) if extra else 40
         return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
     {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
-     "refuse": refuse, "seedcheck": seedcheck}[cmd](c)
+     "refuse": refuse, "seedcheck": seedcheck, "kld": kld, "kvmem": kvmem}[cmd](c)
 
 
 def untargeted(steps):
@@ -1837,12 +2098,12 @@ def untargeted(steps):
 
 def preflight(steps):
     """What would fail resolved steps only once a server is up: a pack's tokenizer that cannot count in the
-    tokenizer's environment, a missing corpus file, or an edit workload whose files are not at EDIT_COMMIT. A list of
+    tokenizer's environment, a missing corpus file when a step serves, or an edit workload whose files are not at EDIT_COMMIT. A list of
     messages, empty when none would."""
-    cfgs = [(parse_step(s)[0], load(parse_step(s)[1])) for s in steps]
+    cfgs = [(cmd, load(path)) for cmd, path, _ in map(parse_step, steps) if path]  # probe serves no config
     errs = [why for why in map(tok_problem, dict.fromkeys(flag(c, "--model") for _, c in cfgs)) if why]
     errs += [f"no corpus {OUT / 'corpus' / n}: run python3 bench/corpus.py" for n in CORPUS
-             if not (OUT / "corpus" / n).is_file()]
+             if cfgs and not (OUT / "corpus" / n).is_file()]
     if any(cmd in ("run", "warm") and "edit" in c.get("workloads", WORKLOADS) for cmd, c in cfgs):
         for path, _, _ in EDITS:
             r = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{EDIT_COMMIT}:{path}"], capture_output=True)
@@ -1886,6 +2147,12 @@ if __name__ == "__main__":
         noise(args)
     elif cmd == "check":
         check(args)
+    elif cmd == "kldcompare":
+        if len(args) != 2:
+            sys.exit("usage: bench.py kldcompare REF NAME  (config names, such as control and a candidate's)")
+        kld_compare(*args)
+    elif cmd == "probe":
+        step("probe")
     elif cmd == "step":
         step(args[0])
     elif cmd == "serve":

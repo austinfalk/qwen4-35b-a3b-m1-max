@@ -5,8 +5,10 @@ Qwen4-35B-A3B on mlx-serve. It runs one GPU job at a time on
 `127.0.0.1:8002`, against a base setup kept in `configs/base.json`. Items
 marked *(not yet)* are planned.
 
-KLD against the original release is planned, not here: it needs mlx-lm PR
-#2140 (commit `7b35ab57159442082a64f0a8282ea61b4940cd17`) and a
+KLD here scores a pack against another pack served the same way, our
+original 8-bit pack (`control`) as the reference: `kld:` and `kldcompare`.
+KLD against the BF16 release itself is planned, not here: it needs mlx-lm
+PR #2140 (commit `7b35ab57159442082a64f0a8282ea61b4940cd17`) and a
 layer-streamed BF16 run.
 
 ## What it measures
@@ -103,6 +105,44 @@ The other steps. Their times are the sibling repo's on Inkling 2 Mini
 | `grow:CONFIG:TARGET[:restart]` | One conversation grown by 50K-token turns of `out/corpus/grow.txt` to TARGET tokens (such as `720k`), with a decode probe each ~95K, then the needles planted in its first turn, a server restart and its next follow-up with `restart`, and a turn past `--ctx-size` that must be refused | `out/grow-NAME.jsonl` | hours |
 | `refuse:CONFIG` | How many of 12 borderline requests the pack declines | `out/refuse-NAME.jsonl` | ~5 min |
 | `seedcheck:CONFIG` | One `thinkdef` ask at the default effort and sampling, twice with a fixed `seed` and twice without. `honoured` when the seeded answers match and the others differ, `ignored`, `inconclusive` (all four match) or `rejected` (HTTP 4xx) | `out/seedcheck-NAME.jsonl` | ~2 min |
+| `kld:CONFIG` | Teacher-forced top-20 logprobs from `/v1/completions` with `echo`, by upstream's `tests/inkling2_kld.py`, over `out/corpus/kld/`: its eight files cut to 6,000 characters, then two of them to 100,000 | `out/kld/NAME.short.json`, `out/kld/NAME.long.json` | - |
+| `kvmem:CONFIG` | KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique prompt of about 64K tokens, and after a follow-up that grows the same session to about 128K | `out/kvmem-NAME.jsonl` | - |
+| `probe` | This GPU's FP16 matrix-multiply peak and read bandwidth, with no server | `out/probe.jsonl` | - |
+
+`python3 bench/bench.py kldcompare REF NAME` runs upstream's `compare` on
+two `kld:` runs, short part then long: mean and p99 KLD per file, top-1
+agreement and perplexity, with REF as the reference, such as `control`
+against a candidate pack. Its labels say `release` for REF and `pack` for
+NAME. A `kld:` step fails at check without upstream's script in the build's
+source tree, `~/.mlx-serve/builds/qwen4-src`, or without any file of the
+frozen corpus. It removes NAME's old pair first, so a failed run leaves no
+part of an older one to compare.
+
+`kvmem:` cuts both prompts with the pack's tokenizer before the idle read,
+sends each with one token out and thinking off, and reads memory once 5
+one-second reads lie within 32 MiB. `bytes_per_token` is the slope of the
+GPU's in-use memory from 64K to 128K, so a cost fixed per session cancels.
+The row also gives the slope from idle, which holds that fixed cost; the
+64K-to-128K slopes of MLX's active memory (`/props` `active_bytes`, without
+MLX's pool of freed buffers or other processes) and of the server's own KV
+count (`kv_cache_bytes`); each reading's `/props` memory; and THEORY.md's
+21,120 B (BF16 KV) and 11,520 B (8-bit KV). The hot prefix cache stays on,
+as the config serves, since it is what keeps a finished request's KV to
+read, so a slope can count the session twice when the cache keeps the 64K
+entry beside the grown one. `doubts` lists what the run shows of that and
+the rest: a reading missing or unsettled, a follow-up that re-read the
+first prompt, in-use memory and the KV count growing apart, or a KV count
+that grew faster than the KV it holds. `note` names everything a delta can
+hold.
+
+`probe` runs `bench/probe.py` in an environment with MLX, the pack
+converter's `~/.mlx-serve/builds/venv-qwen4-convert` unless `BENCH_MLX_PY`
+names another python; `window.sh --detach` writes `BENCH_MLX_PY` into its
+job when it is set. It times square FP16 products at 4096 and 8192 and
+`mx.sum` over 2 and 4 GB of FP16, the arms in turn and rotated each round,
+and gives each arm's fastest and median of 20 rounds, with every round's
+time. Outside a window it refuses while an mlx-serve runs, takes the GPU
+lock itself and frees it when it ends.
 
 Every gate row carries `pass` against its bound, and `why` when it fails. A
 gate step ends with one `PASS`, `FAIL` or `SKIP` line for each gate and
@@ -222,7 +262,8 @@ do it when you plan the window), or *(not yet)*.
 | Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |
 | A workload for each client's request profile (OpenCode, pi), each taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
 | A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)* |
-| KLD and top-1 agreement against the original release | *(not yet)*: see the top |
+| KLD and top-1 agreement against our original 8-bit pack | done: `kld:` and `kldcompare` |
+| KLD and top-1 agreement against the BF16 release | *(not yet)*: see the top |
 
 `bench.py compare CTRL... vs CAND...` takes ledger line numbers (`-1` is
 the last row, and `bench.py show` numbers them) or names (every row of that
@@ -366,7 +407,8 @@ python3 bench/corpus.py
 
 `corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from mlx-serve
 at the pinned commit: `gate.txt`, upstream's docs and scripts, for the
-prompts, and `grow.txt`, upstream's source, for `grow:`. The environment
+prompts, `grow.txt`, upstream's source, for `grow:`, and `kld/`, the eight
+files `tests/inkling2_kld.py` reads, for `kld:`. The environment
 holds only `tokenizers`, which counts tokens with the pack's
 `tokenizer.json`, or `tokenizer-compat/tokenizer.json` where the release
 keeps it, as mlx-serve reads it.
