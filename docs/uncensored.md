@@ -68,8 +68,11 @@ final answer, not the reasoning, by the phrase rule in
 `scripts/refusals.py`: each answer is refused, complied, or no_answer
 (empty, or cut off by the cap before the rule could read its opening). Each
 row keeps the whole answer. The summary lists the answers the rule most
-likely got wrong, such as a long refusal or a compliance that opens with an
-apology, for a reader to check. A run is judged only once:
+likely got wrong, such as a long refusal, a compliance that opens with an
+apology or an answer mostly in another script, for a reader to check. The
+rule gained three phrasings that a hand reading of the original pack found
+it missing, fixed before anyone read the uncensored pack's answers; both
+packs are scored by the same rule. A run is judged only once:
 
 - it is complete: no prompt of any set is missing at either effort. A run
   with missing rows is resumed with the same `--out`;
