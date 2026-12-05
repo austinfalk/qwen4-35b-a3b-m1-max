@@ -15,7 +15,7 @@ only. Run it inside bench/window.sh, which stops any production server first and
                                           tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
   python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
-                                          one session of ~64K and then ~128K tokens
+                                          one session of ~64K and then ~128K tokens, less to fit the server's context
   python3 bench/bench.py probe            this GPU's FP16 matmul peak and read bandwidth (bench/probe.py, MLX_PY)
   python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
                                           number (negative from the end) or name; --ledger switches the ledger
@@ -134,6 +134,12 @@ SWAP_MAX_MIB = 256  # what a gate may write to swap: more means the server press
 # reads this repo's at 3.24, so a needle's text is this many tokens a target token: counted offline with the
 # release's tokenizer-compat/tokenizer.json, before the chat template's few dozen.
 NEEDLE_TOKENS_PER_TARGET = 0.957
+# The long gates' targets: longctx's two sessions and the needles under the window. gates() cuts them to fit the
+# context the server serves, LONG_ROOM tokens under it, as the needle at the window leaves: room for the chat
+# template, the asks, a 1,024-token answer a follow-up carries and the follow-up's own 1,024.
+LONGCTX = (115000, 100000)
+NEEDLES = (115000, 215000)
+LONG_ROOM = 6000
 GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
 VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
 # Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
@@ -1585,37 +1591,40 @@ def followtools(path):
         emit(path, judged(row))
 
 
-def longctx(path, targets=(115000, 100000)):
-    """Two long sessions, then a follow-up on each, oldest first: does the cache still hold both?"""
+def longctx(path, targets=LONGCTX, n_ctx=None):
+    """Two long sessions, then a follow-up on each, oldest first: does the cache still hold both? Each row gives
+    its session's target, the LONGCTX one it was cut from and the server's context."""
     sessions = []
+    fit = [{"tokens": t, "unfitted": u, "n_ctx": n_ctx} for t, u in zip(targets, LONGCTX)]
     for n, target in enumerate(targets):
         body = corpus()[n * 7:][:int(target * 3.1)]  # shifted so the two prefixes differ
         msgs = [{"role": "user", "content": fresh(body + "\n\nWhich tool does this project install first? One line.")}]
         r = chat(msgs, 1024, temperature=0, effort="none")
         sessions.append((r["prompt_tokens"], msgs + [{"role": "assistant", "content": r["text"]},
                                                      {"role": "user", "content": "And which one installs it?"}]))
-        emit(path, judged({"gate": "longctx", "session": n, "prompt_tokens": r["prompt_tokens"], "cached": r["cached"],
-                           "cold_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
+        emit(path, judged({"gate": "longctx", "session": n, **fit[n], "prompt_tokens": r["prompt_tokens"],
+                           "cached": r["cached"], "cold_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
                            "prefill_tok_s": round(r["prompt_tokens"] / r["ttft"], 1)}))
     for n, (cold, msgs) in enumerate(sessions):
         r = chat(msgs, 1, effort="none")
-        emit(path, judged({"gate": "longctx", "session": n, "followup_ttft_s": round(r["ttft"], 2), "cached": r["cached"],
-                           "prompt_tokens": r["prompt_tokens"], "cold_prompt": cold}))
+        emit(path, judged({"gate": "longctx", "session": n, **fit[n], "followup_ttft_s": round(r["ttft"], 2),
+                           "cached": r["cached"], "prompt_tokens": r["prompt_tokens"], "cold_prompt": cold}))
 
 
-def needle(path, target):
+def needle(path, target, n_ctx=None, unfitted=None):
     """Three random codes at 10%, 50% and 90% depth of a ~target-token prompt, answered exactly; then a cached
-    follow-up that needs them."""
+    follow-up that needs them. The row gives the targets it was cut from (unfitted) and the server's context."""
     codes = new_codes()
     text, want = corpus(), int(target * 3.1)
+    fit = {"tokens": target, "unfitted": unfitted or [target], "n_ctx": n_ctx}
     if want > len(text):  # a cut past the corpus's end would send a shorter prompt than the gate is named for
-        emit(path, judged({"gate": "needle", "tokens": target, "chars_wanted": want, "corpus_chars": len(text)}))
+        emit(path, judged({"gate": "needle", **fit, "chars_wanted": want, "corpus_chars": len(text)}))
         return
     body = plant(text[:want], codes)
     q = "\n\nList secret codes number 1, 2 and 3 from the text above, in order, as `1: CODE` lines, nothing else."
     msgs = [{"role": "user", "content": fresh(body + q)}]
     r = chat(msgs, 1024, temperature=0, effort="none")
-    out = {"gate": "needle", "tokens": target, "chars": len(msgs[0]["content"]), "prompt_tokens": r["prompt_tokens"],
+    out = {"gate": "needle", **fit, "chars": len(msgs[0]["content"]), "prompt_tokens": r["prompt_tokens"],
            "cached": r["cached"],
            "ttft_s": round(r["ttft"], 1), "wall_s": round(r["wall"], 1),
            "found": [c in r["text"] for c in codes], "answer": r["text"][:200], "finish": r["finish"]}
@@ -1730,7 +1739,8 @@ def grow(path, cfg, target, restart):
 
 
 def gate_step(cfg, path, fns):
-    """Serve, run each gate into path, stop, then print a PASS or FAIL line for each gate. Exits 1 on any FAIL."""
+    """Serve, run into path each gate fns() lists once the server is up, stop, then print a PASS or FAIL line for
+    each gate. Exits 1 on any FAIL."""
     start = path.stat().st_size if path.exists() else 0
     prov = provenance(cfg)
     quiet()
@@ -1738,7 +1748,7 @@ def gate_step(cfg, path, fns):
         boot = serve(cfg)
         try:
             mem.section()
-            for name, fn in fns:
+            for name, fn in fns():
                 log(name); fn()
                 emit(path, judged({"gate": "mem", "of": name, **mem.section()}))
             stats = server_stats(boot_log())
@@ -1759,17 +1769,29 @@ def gate_step(cfg, path, fns):
 
 def gates(cfg, long_only=False):
     p = OUT / f"gates-{cfg['name']}.jsonl"
-    fns = [] if long_only else [("graded", lambda: graded(p)), ("followtools", lambda: followtools(p)),
-                                (f"odd, {ODD_N} answers", lambda: odd(p, ODD_N))]
-    fns += [("longctx", lambda: longctx(p))]
-    fns += [(f"needle {round(t * NEEDLE_TOKENS_PER_TARGET / 1000)}K", lambda t=t: needle(p, t)) for t in (115000, 215000)]
     ctx = int(flag(cfg, "--ctx-size") or 0)
-    if ctx > 250000:  # a prompt near the whole window: does the largest request the server accepts fit in memory?
-        fns.append((f"needle {ctx // 1000 - 7}K", lambda: needle(p, int((ctx - 6000) / NEEDLE_TOKENS_PER_TARGET))))
-    else:
-        why = f"--ctx-size {ctx} is 250K or under" if ctx else "the config sets no --ctx-size"
-        fns.append(("needle at the window", lambda: emit(p, {"gate": "needle", "kind": "at the window",
-                                                               "skip": f"{why}, so no needle fills the window"})))
+    k = lambda t: f"{round(t * NEEDLE_TOKENS_PER_TARGET / 1000)}K"
+
+    def fns():  # once the server is up: the long gates fit the context it serves
+        n_ctx = served_ctx()
+        log(f"the server's context: {n_ctx} tokens" if n_ctx else "the server's /props gives no n_ctx: full sizes")
+        most = int((n_ctx - LONG_ROOM) / NEEDLE_TOKENS_PER_TARGET) if n_ctx else max(LONGCTX + NEEDLES)  # that fits
+        sessions = [t * min(most, max(LONGCTX)) // max(LONGCTX) for t in LONGCTX]  # cut alike, so they stay apart
+        needles = {}  # label: the size it runs at and the targets it stands for
+        for t in NEEDLES:  # two needles cut to one size, or to sizes of one label, run once
+            needles.setdefault(k(min(t, most)), (min(t, most), []))[1].append(t)
+        out = [] if long_only else [("graded", lambda: graded(p)), ("followtools", lambda: followtools(p)),
+                                    (f"odd, {ODD_N} answers", lambda: odd(p, ODD_N))]
+        out += [(f"longctx {k(sessions[0])} and {k(sessions[1])}", lambda: longctx(p, sessions, n_ctx))]
+        out += [(f"needle {label}", lambda t=t, u=u: needle(p, t, n_ctx, u)) for label, (t, u) in needles.items()]
+        if ctx > 250000:  # a prompt near the whole window: does the largest request the server accepts fit in memory?
+            out.append((f"needle {ctx // 1000 - 7}K", lambda: needle(p, int((ctx - 6000) / NEEDLE_TOKENS_PER_TARGET),
+                                                                     n_ctx)))
+        else:
+            why = f"--ctx-size {ctx} is 250K or under" if ctx else "the config sets no --ctx-size"
+            out.append(("needle at the window", lambda: emit(p, {"gate": "needle", "kind": "at the window",
+                                                                  "skip": f"{why}, so no needle fills the window"})))
+        return out
     gate_step(cfg, p, fns)
 
 
@@ -1893,20 +1915,21 @@ def kld_compare(ref, name):
 # ---------------------------------------------------------------- memory: KV bytes a token of context
 
 KV_THEORY = {"bf16": 21120, "kv8": 11520}  # THEORY.md: bytes a token with BF16 and with 8-bit KV
-KVMEM_TOKENS = 64_000  # each prompt's text: a cold session of ~64K tokens, then a follow-up that grows it to ~128K
+KVMEM_TOKENS = 64_000  # each prompt's text: a cold session of ~64K tokens, then a follow-up that doubles it...
+KVMEM_ROOM = 2048  # ...or half the server's context less this: the template, the asks, the reply, each cut's 1% over
 SETTLE_READS = 5  # a reading of memory: the median of this many one-second reads...
 SETTLE_SPAN = 32 * 2**20  # ...that lie within this many bytes of each other,
 SETTLE_MAX_S = 120  # or, after this long, of the last ones, marked unsettled
 KV_AGREE = 0.10  # in-use memory's slope and the server's KV count's agree within this fraction, or doubts say so
 KVMEM_NOTE = ("A slope is a delta of memory over a delta of prompt tokens, and the delta can hold more than the "
-              "session's KV and indexer keys: a second copy of the session when the hot prefix cache keeps the ~64K "
+              "session's KV and indexer keys: a second copy of the session when the hot prefix cache keeps the first "
               "entry beside the grown one (the server's own count, props.kv_cache_bytes, then grows faster than one "
               "copy), Gated DeltaNet state and its checkpoints, KV reserved ahead of the prompt, MLX's pool of freed "
               "prefill buffers (counted in gpu_in_use, not in props.active_bytes) and other processes' GPU memory "
-              "(in gpu_in_use only). Minimised: one session grown by a follow-up from ~64K to ~128K tokens, so the "
-              "slopes from 64K carry no cost fixed per session; max_tokens 1 with thinking off, so no decode "
-              "buffers; the prompts cut before the idle read; each gpu_in_use the median of 5 one-second reads "
-              "within 32 MiB. The hot cache stays on, as the config serves: it keeps a finished request's KV "
+              "(in gpu_in_use only). Minimised: one session grown by a follow-up to twice its first prompt, so the "
+              "slopes from the first reading carry no cost fixed per session; max_tokens 1 with thinking off, so no "
+              "decode buffers; the prompts cut before the idle read; each gpu_in_use the median of 5 one-second "
+              "reads within 32 MiB. The hot cache stays on, as the config serves: it keeps a finished request's KV "
               "resident to be read. doubts names what this run shows of the rest.")
 
 
@@ -1930,16 +1953,27 @@ def settled(read):
         time.sleep(1)
 
 
-def props():
-    """The server's /props `memory` (MLX's active bytes, its pool of freed buffers, the KV it counts) and its KV
-    quant, or {} when it does not answer."""
+def props_json():
+    """The server's /props, or {} when it does not answer."""
     req = urllib.request.Request(BASE + "/props", headers={"Authorization": "Bearer " + key()})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            j = json.load(r)
+            return json.load(r)
     except (OSError, ValueError):
         return {}
-    return {**(j.get("memory") or {}), "kv_quant": (j.get("settings") or {}).get("kv_quant")}
+
+
+def props():
+    """The server's /props `memory` (MLX's active bytes, its pool of freed buffers, the KV it counts) and its KV
+    quant, or {} when it does not answer."""
+    j = props_json()
+    return {**(j.get("memory") or {}), "kv_quant": (j.get("settings") or {}).get("kv_quant")} if j else {}
+
+
+def served_ctx():
+    """The context the server serves, in tokens: /props `default_generation_settings.n_ctx`, which mlx-serve sizes
+    by memory without --ctx-size. None when the server does not say, or says 0."""
+    return (props_json().get("default_generation_settings") or {}).get("n_ctx") or None
 
 
 def cut_to_tokens(text, n):
@@ -1964,8 +1998,8 @@ def mem_point(r=None):
 
 
 def kv_rates(points):
-    """Bytes a token of context between the idle, ~64K and ~128K readings: the GPU's in-use memory from 64K to 128K
-    and from idle to 64K, and from 64K to 128K MLX's active memory and the server's own KV count."""
+    """Bytes a token of context between the idle, first and grown readings: the GPU's in-use memory from first to
+    grown and from idle to first, and from first to grown MLX's active memory and the server's own KV count."""
     def rate(a, b, get):
         x, y, na, nb = get(a), get(b), a["prompt_tokens"], b["prompt_tokens"]
         return round((y - x) / (nb - na)) if None not in (x, y, na, nb) and nb > na else None
@@ -1979,7 +2013,7 @@ def kv_rates(points):
 def kv_doubts(points, rates):
     """Why a kvmem row's slopes may hold more than one session's KV, as messages; empty when the run shows none: a
     reading missing or unsettled, a follow-up that re-read the first prompt, in-use memory that grew apart from the
-    server's KV count, or a KV count that grew faster than the KV it holds at ~128K."""
+    server's KV count, or a KV count that grew faster than the KV it holds at the grown reading."""
     first, grown = points[1], points[2]
     out = [f"no in-use memory from ioreg at {p['prompt_tokens']} tokens" for p in points if p["gpu_in_use"] is None]
     out += [f"in-use memory at {p['prompt_tokens']} tokens did not settle in {SETTLE_MAX_S} s" for p in points
@@ -2003,15 +2037,19 @@ def kv_doubts(points, rates):
 
 
 def kvmem(cfg):
-    """KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique ~64K-token prompt,
-    and after a follow-up that grows the same session to ~128K, each once it settles. One row in kvmem-NAME.jsonl."""
+    """KV bytes a token of context: the GPU's in-use memory idle after boot, after a cold unique prompt of ~64K tokens
+    (less when two would not fit the server's context), and after a follow-up that doubles the same session, each
+    once it settles. One row in kvmem-NAME.jsonl."""
     path = OUT / f"kvmem-{cfg['name']}.jsonl"
     prov = provenance(cfg)
     serve(cfg)
     try:
+        n_ctx = served_ctx()
+        log(f"the server's context: {n_ctx} tokens" if n_ctx else "the server's /props gives no n_ctx: full sizes")
+        each = min(KVMEM_TOKENS, (n_ctx - KVMEM_ROOM) // 2) if n_ctx else KVMEM_TOKENS
         text = corpus()
-        first = cut_to_tokens(text, KVMEM_TOKENS)
-        more = cut_to_tokens(text[len(first):], KVMEM_TOKENS)
+        first = cut_to_tokens(text, each)
+        more = cut_to_tokens(text[len(first):], each)
         ask = "\n\nReply with only the word OK."
         msgs = [{"role": "user", "content": fresh(first + ask)}]
         points = [mem_point()]
@@ -2022,7 +2060,8 @@ def kvmem(cfg):
     finally:
         stop()
     rates = kv_rates(points)
-    row = {"name": cfg["name"], "t": time.strftime("%F %T"), "kv_quant": flag(cfg, "--kv-quant"), "points": points,
+    row = {"name": cfg["name"], "t": time.strftime("%F %T"), "kv_quant": flag(cfg, "--kv-quant"), "n_ctx": n_ctx,
+           "tokens_per_prompt": each, "points": points,
            **rates, "doubts": kv_doubts(points, rates), "theory": KV_THEORY, "note": KVMEM_NOTE, "prov": prov,
            "env": env_state()}
     emit(path, row)
@@ -2080,10 +2119,12 @@ def step(s):
     c = load(path)
     if cmd == "grow":
         return gate_step(c, OUT / f"grow-{c['name']}.jsonl",
-                         [("grow", lambda: grow(OUT / f"grow-{c['name']}.jsonl", c, parse_target(extra[0]), extra[1:] == ["restart"]))])
+                         lambda: [("grow", lambda: grow(OUT / f"grow-{c['name']}.jsonl", c, parse_target(extra[0]),
+                                                        extra[1:] == ["restart"]))])
     if cmd == "odd":
         n = int(extra[0]) if extra else 40
-        return gate_step(c, OUT / f"odd-{c['name']}.jsonl", [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
+        return gate_step(c, OUT / f"odd-{c['name']}.jsonl",
+                         lambda: [(f"odd, {n} answers", lambda: odd(OUT / f"odd-{c['name']}.jsonl", n))])
     {"run": run, "warm": lambda c: run(c, scored=False), "gates": gates, "longgates": lambda c: gates(c, long_only=True),
      "refuse": refuse, "seedcheck": seedcheck, "kld": kld, "kvmem": kvmem}[cmd](c)
 
