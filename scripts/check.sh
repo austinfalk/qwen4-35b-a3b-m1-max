@@ -18,6 +18,7 @@ if [ -n "$new" ]; then
 fi
 # shellcheck disable=SC2046 # one path a word: tracked paths have no spaces
 run shellcheck -x -s sh $(git ls-files '*.sh')
+run python3 bench/test_bench.py
 run sh scripts/check-public.sh
 run sh scripts/check-rules.sh "$@"
 if [ $# -gt 0 ]; then

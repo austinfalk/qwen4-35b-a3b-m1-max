@@ -11,6 +11,13 @@
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
 MLX_SERVE_TAG=v26.12.1
 MLX_SERVE_COMMIT=4e6a58242d6ad5a090e100e190232e1684351b93
+# What the tag's build downloads, checked by bench/build.sh: the Zig that its
+# scripts/fetch-zig.sh pins (ziglang.org's own checksum), and the libllama its
+# scripts/fetch-llama.sh stages from llama.cpp build b12774 (hashed after two
+# runs of that script staged the same bytes).
+ZIG_VERSION=0.17.0
+ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf
 
 # --- the model ----------------------------------------------------------------
 # Qwen's Qwen4-35B-A3B, the release itself: BF16, 113.7 GB in 54 files, the

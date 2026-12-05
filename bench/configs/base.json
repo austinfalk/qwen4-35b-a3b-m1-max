@@ -1,0 +1,2 @@
+{"bin": "~/.mlx-serve/builds/26.12.1-stock/mlx-serve", "model": "~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit",
+ "set": {"--api-key-env": "MLX_SERVE_API_KEY", "--api-key-strict": null}}
