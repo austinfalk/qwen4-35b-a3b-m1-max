@@ -178,7 +178,7 @@ def convert(src, dst, edits, recipe):
     if dst.exists():
         shutil.rmtree(dst)
     tmp.rename(dst)
-    print(f"done: {dst}, {params / 1e9:.2f}B parameters in the trunk, {len(head)} MTP tensors", flush=True)
+    print(f"done: {dst}, {params / 1e9:.2f}B parameters in the trunk and vision tower, {len(head)} MTP tensors", flush=True)
 
 
 def main():

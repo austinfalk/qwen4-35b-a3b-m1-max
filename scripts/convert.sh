@@ -51,15 +51,17 @@ fi
 
 gpu_lock
 ! pgrep -x mlx-serve >/dev/null || die "an mlx-serve runs: stop it first; the conversion needs the memory a loaded pack holds"
-# The new pack (about 61 GB) goes beside the old one until it is complete.
-free_gb=$(df -k "$MODELS" | awk 'NR == 2 {print int($4 / 1048576)}')
+# The new pack (about 61 GB) goes beside the old one until it is complete. A failed run's .partial, which
+# convert.py removes first, counts as free.
+free_gb=$({ df -k "$MODELS" | awk 'NR == 2 {print $4}'; [ ! -d "$dst.partial" ] || du -sk "$dst.partial" | awk '{print $1}'; } \
+	| awk '{k += $1} END {print int(k / 1048576)}')
 [ "$free_gb" -ge 70 ] || die "$free_gb GB free under $MODELS: the conversion writes about 61 GB before it removes an old pack; free 70 GB"
 
 V=$MLX_SERVE_HOME/venv-qwen4-convert
 py=$V/bin/python
 if ! "$py" -I -c "import importlib.metadata as m, sys; sys.exit(m.version('mlx') != '$MLX_VERSION' or m.version('transformers') != '$TRANSFORMERS_VERSION' or '$MLXLM_COMMIT' not in (m.distribution('mlx-lm').read_text('direct_url.json') or ''))" 2>/dev/null; then
 	info "making the converter's environment in $V"
-	py312=$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12
+	py312=$(brew --prefix python@3.12 2>/dev/null || :)/bin/python3.12
 	[ -x "$py312" ] || die "the converter needs Homebrew's Python 3.12: brew install python@3.12"
 	rm -rf "$V"
 	"$py312" -m venv "$V" || die "could not make $V"

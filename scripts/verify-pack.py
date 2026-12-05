@@ -13,9 +13,11 @@ the host a download redirects to), and never printed. Exits non-zero on any mism
 """
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import socket
+import ssl
 import struct
 import sys
 import time
@@ -54,8 +56,9 @@ def get(url, start=None, end=None, tries=4):
                     sys.exit(f"{url}: asked for a range, got HTTP {r.status}")
                 data = r.read()
             break
-        except (urllib.error.URLError, ConnectionError, socket.timeout) as e:
-            if isinstance(e, urllib.error.HTTPError) and e.code < 500 or n == tries - 1:
+        # A dropped, reset, cut-off or timed-out transfer, a 5xx and a 429 are worth another try; another 4xx is not.
+        except (urllib.error.URLError, ConnectionError, socket.timeout, ssl.SSLError, http.client.HTTPException) as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429 or n == tries - 1:
                 sys.exit(f"{url}: {e}")
             time.sleep(5 * 2 ** n)
     if start is not None and len(data) != end - start:
@@ -139,8 +142,8 @@ def same_bytes(ours, theirs, a, b, keys):
     return bad
 
 
-# What sample() always reads, each group of which must name a tensor: a full-attention layer (3), Gated DeltaNet
-# layers (0, 39), the PLE layer (1) with the first of its n-gram tables, the MTP head, the embedding, the LM head,
+# What sample() always reads, each group of which must name a tensor: full-attention layers (3, 39), Gated DeltaNet
+# layers (0, 1), the PLE layer (1) with the first of its n-gram tables, the MTP head, the embedding, the LM head,
 # and a slice of the vision tower: 330 tensors, 7.1 GB of upstream's.
 ALWAYS = {"layers 0, 1, 3 and 39": r"model\.layers\.(0|1|3|39)\.(?!ple\.ple_embedding\.ngram_embedding\.)",
           "the first n-gram table": r"model\.layers\.\d+\.ple\.ple_embedding\.ngram_embedding\.0\.",
