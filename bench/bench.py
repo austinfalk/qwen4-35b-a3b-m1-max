@@ -223,7 +223,8 @@ def check_config(path):
 
 
 def missing(path):
-    """The binary and pack a config runs, its own or the base's, that are not there: a list of messages."""
+    """The binary and pack a config runs, its own or the base's, that are not there, or a binary not named
+    mlx-serve: a list of messages."""
     cfg, base = json.loads(Path(path).read_text()), json.loads(BASE_CONFIG.read_text())
     errs = []
     for k in ("bin", "model"):
@@ -233,6 +234,9 @@ def missing(path):
             errs.append(f"{path}: {k} {cfg.get(k, base[k])}{whose} does not exist")
         elif k == "bin" and not os.access(p, os.X_OK):
             errs.append(f"{path}: bin {cfg.get(k, base[k])}{whose} is not executable")
+        elif k == "bin" and p.name != SERVER_COMM:  # stop() and window.sh know the server by this name
+            errs.append(f"{path}: bin {cfg.get(k, base[k])}{whose} is not named {SERVER_COMM}, the name stop() and "
+                        "window.sh find a server by")
     return errs
 
 
@@ -579,14 +583,17 @@ def other_servers():
     return subprocess.run(["pgrep", "-x", SERVER_COMM], capture_output=True, text=True).stdout.split()
 
 
-def keyless_refused():
-    """Whether the server answers a chat request that carries no key with HTTP 401."""
+def keyless_answer():
+    """What the server does with a chat request that carries no key: None when it answers HTTP 401, else what it
+    did instead, a status or a failed connection."""
     req = urllib.request.Request(BASE + "/v1/chat/completions", data=b"{}", headers={"Content-Type": "application/json"})
     try:
-        urllib.request.urlopen(req, timeout=60).close()
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return f"HTTP {r.status}"
     except urllib.error.HTTPError as e:
-        return e.code == 401
-    return False
+        return None if e.code == 401 else f"HTTP {e.code}"
+    except (OSError, http.client.HTTPException) as e:  # refused, reset, dropped or timed out
+        return f"{type(e).__name__}: {str(e)[:120]}"
 
 
 def serve(cfg):
@@ -618,11 +625,18 @@ def serve(cfg):
     except BaseException:
         give_back_lock()
         raise
-    TOK = Tok(flag(cfg, "--model"))
-    where = logpath.relative_to(REPO)
+    try:  # whatever ends the wait, a failed check or an error, no server is left running
+        TOK = Tok(flag(cfg, "--model"))
+        return until_ready(cfg, p, t0, logpath.relative_to(REPO))
+    except BaseException:
+        stop()
+        raise
 
+
+def until_ready(cfg, p, t0, where):
+    """serve()'s wait for a started server and its checks. A failed check exits; serve() stops the server."""
     def fail(why):
-        stop(); sys.exit(f"{cfg['name']}: {why}; see {where}")
+        sys.exit(f"{cfg['name']}: {why}; see {where}")
     while True:
         if p.poll() is not None:
             fail(f"server exited {p.returncode}")
@@ -659,8 +673,9 @@ def serve(cfg):
         time.sleep(2)  # the same moment, for a line that must not come
         if MTP_ON_RE.search(boot_log()):
             fail('the config says "drafting": false, yet the first request drafted (an `mtp=enabled` line)')
-    if "--api-key-strict" in cfg["argv"] and not keyless_refused():
-        fail("a request without the key was not refused with HTTP 401: the server runs without its key")
+    instead = keyless_answer() if "--api-key-strict" in cfg["argv"] else None
+    if instead:
+        fail(f"a request without the key got {instead}, not HTTP 401: the server may run without its key")
     warm = waited = None
     if WARM_START_RE.search(boot_log()):
         t1 = time.monotonic()
