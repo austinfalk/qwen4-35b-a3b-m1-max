@@ -44,12 +44,13 @@ def pins():
 
 
 def get(url, start=None, end=None, tries=4):
-    req = urllib.request.Request(url)
-    if TOKEN.exists() and TOKEN.read_text().strip():  # unredirected: the Hub's redirect goes to a CDN host
-        req.add_unredirected_header("Authorization", "Bearer " + TOKEN.read_text().strip())
-    if start is not None:
-        req.add_header("Range", f"bytes={start}-{end - 1}")
+    token = TOKEN.read_text().strip() if TOKEN.exists() else ""
     for n in range(tries):
+        req = urllib.request.Request(url)  # a new one each try: urllib counts redirects on the Request
+        if token:  # unredirected: the Hub's redirect goes to a CDN host
+            req.add_unredirected_header("Authorization", "Bearer " + token)
+        if start is not None:
+            req.add_header("Range", f"bytes={start}-{end - 1}")
         try:
             with urllib.request.urlopen(req, timeout=600) as r:
                 if start is not None and r.status != 206:  # a server that ignored Range would send the whole shard
@@ -60,7 +61,10 @@ def get(url, start=None, end=None, tries=4):
         except (urllib.error.URLError, ConnectionError, socket.timeout, ssl.SSLError, http.client.HTTPException) as e:
             if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429 or n == tries - 1:
                 sys.exit(f"{url}: {e}")
-            time.sleep(5 * 2 ** n)
+            wait = 5 * 2 ** n
+            if isinstance(e, urllib.error.HTTPError) and (e.headers.get("Retry-After") or "").isdigit():
+                wait = max(wait, min(int(e.headers["Retry-After"]), 300))  # a 429 or 503 that says how long
+            time.sleep(wait)
     if start is not None and len(data) != end - start:
         sys.exit(f"{url}: asked for {end - start} bytes, got {len(data)}")
     return data
