@@ -67,6 +67,14 @@ held_by() {
 		else
 			echo "window.sh pid $_pid in $_where, which no longer runs. Run python3 bench/bench.py stop in that checkout, then rm -r $LOCK"
 		fi
+	elif [ -f "$LOCK/refusal-judge.py" ]; then
+		_pid=$(sed -n 1p "$LOCK/refusal-judge.py")
+		_where=$(sed -n 2p "$LOCK/refusal-judge.py")
+		if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+			echo "scripts/refusal-judge.py pid $_pid in $_where; wait for it to end"
+		else
+			echo "scripts/refusal-judge.py pid $_pid in $_where, which no longer runs. rm -r $LOCK"
+		fi
 	elif [ -f "$LOCK/bench.py" ]; then
 		_pid=$(sed -n 2p "$LOCK/bench.py")
 		if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then

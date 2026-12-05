@@ -492,6 +492,10 @@ def held():
         return (f"another GPU job holds {LOCK}: window.sh pid {w[0]} in {w[1]}"
                 + ("; wait for it to end" if alive(w[0]) else
                    f", which no longer runs. Run `python3 bench/bench.py stop` in that checkout, then rm -r {LOCK}"))
+    j = (LOCK / "refusal-judge.py").read_text().split("\n") if (LOCK / "refusal-judge.py").is_file() else []
+    if j and j[0].isdigit():
+        return (f"another GPU job holds {LOCK}: scripts/refusal-judge.py pid {j[0]} in {j[1] if len(j) > 1 else '?'}"
+                + ("; wait for it to end" if alive(int(j[0])) else f", which no longer runs. rm -r {LOCK}"))
     m = lock_marker()
     if m and m[1] is not None and alive(m[1]):
         return (f"another GPU job holds {LOCK}: bench.py pid {m[1]} (a serve or probe, or the sibling repo's kldref) in the checkout with {m[0]}. "

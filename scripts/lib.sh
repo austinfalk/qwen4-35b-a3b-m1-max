@@ -108,7 +108,14 @@ gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"
 	mkdir "$GPU_LOCK" 2>/dev/null || {
 		holder="such as a bench window of this repo or of the sibling inkling-2-mini-m1-max repo"
-		if [ -f "$GPU_LOCK/bench.py" ]; then
+		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
+			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
+			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+				holder="scripts/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
+			else
+				holder="scripts/refusal-judge.py pid $_pid, which no longer runs"
+			fi
+		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
 				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
