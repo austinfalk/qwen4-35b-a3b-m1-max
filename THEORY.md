@@ -81,7 +81,7 @@ without drafting (guess). Upstream measured 118-127 tok/s on an M5 Ultra.
 ## Speculative decoding
 
 **MTP.** The checkpoint ships one MTP layer, "trained with multi-steps".
-mlx-serve v26.12.1 drafts with it by default on Metal (`--no-mtp` turns it
+mlx-serve v26.12.2 drafts with it by default on Metal (`--no-mtp` turns it
 off; `src/main.zig` and `mtpAllowedByDefault` in
 `src/host/api/request_options.zig`). A draft reads 0.62 GB: the layer's own
 0.08 GB and the full LM head, 0.54 GB, which the head shares with the model

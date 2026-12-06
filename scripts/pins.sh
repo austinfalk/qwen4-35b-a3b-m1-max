@@ -10,8 +10,8 @@
 # builds it, with no patches. The commit is checked after the fetch, so a moved
 # tag fails the build instead of building something else.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
-MLX_SERVE_TAG=v26.12.1
-MLX_SERVE_COMMIT=4e6a58242d6ad5a090e100e190232e1684351b93
+MLX_SERVE_TAG=v26.12.2
+MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
 # What the tag's build downloads, checked by bench/build.sh: the Zig that its
 # scripts/fetch-zig.sh pins (ziglang.org's own checksum), and the libllama its
 # scripts/fetch-llama.sh stages from llama.cpp build b12774 (hashed after two

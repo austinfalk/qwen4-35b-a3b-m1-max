@@ -38,7 +38,7 @@ tokenizer; the server's `prompt_tokens` adds the chat template. The cuts
 were sized for Inkling 2 Mini's tokenizer in the sibling
 inkling-2-mini-m1-max repo, so they run about 4% under their names here.
 
-The effort words follow how mlx-serve 26.12.1 renders a request's
+The effort words follow how mlx-serve 26.12.2 renders a request's
 `reasoning_effort` into Qwen4's template: `none` turns thinking off, `low`
 and `minimal` are `low`, `xhigh` is `xhigh`, and every other word, `medium`
 and `off` included, is `high`, as is no effort at all. The harness sends
@@ -263,7 +263,7 @@ do it when you plan the window), or *(not yet)*.
 | Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
 | Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
-| Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's source; *(not yet)* seen on a real boot |
+| Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's and 26.12.2's source; *(not yet)* seen on a real boot |
 | Count tokens with the pack's tokenizer, not the server's count | done |
 | A unique nonce opens each prefill, follow-up, depth, long-session, needle and growth prompt, so no cache hits | done |
 | Score each workload as the median of its prompts, and as total tokens over total time | done |
@@ -407,7 +407,7 @@ that name Qwen4, MTP, M1, sampling or a fix. It reads public APIs only, so
 it runs during a window.
 
 `sh bench/build.sh` builds the pinned tag with no patches, as upstream's
-release workflow does, into `~/.mlx-serve/builds/26.12.1-stock/mlx-serve`,
+release workflow does, into `~/.mlx-serve/builds/26.12.2-stock/mlx-serve`,
 in its own source tree `~/.mlx-serve/builds/qwen4-src`; a second run
 changes nothing. It checks the tag's commit, the Zig tarball and the staged
 libllama against `scripts/pins.sh`. `sh bench/build.sh NAME [DIFF...]`
