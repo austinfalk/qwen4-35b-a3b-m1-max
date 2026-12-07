@@ -1911,7 +1911,8 @@ def kld(cfg):
     short.unlink(missing_ok=True)
     long.unlink(missing_ok=True)
     (OUT / "kld" / f"{cfg['name']}.prov.json").write_text(json.dumps(
-        {"engine": engine(cfg["argv"]), "prefill_chunk": flag(cfg, "--prefill-chunk"), **provenance(cfg)}))
+        {"engine": engine(cfg["argv"]), "prefill_chunk": flag(cfg, "--prefill-chunk"), "argv": cfg["argv"],
+         "env": cfg.get("env"), **provenance(cfg)}))
     serve(cfg)
     try:
         kld_collect(short, [])
@@ -2042,8 +2043,13 @@ def instrument_missing(out, eng, shas=()):
         return f"no instrument check for {eng}: {how}"
     try:
         r = json.loads(p.read_text())
-        ok = INSTRUMENT_KEYS <= set(r) and all(isinstance(r["kld"][k][part], float) for k in ("aa", "band")
-                                                for part in ("short", "long"))
+        ok = (INSTRUMENT_KEYS <= set(r) and r["engine"] == eng
+              and all(isinstance(r[k][f][part], float) for k, f in (("kld", "aa"), ("kld", "band"), ("ppl", "a"),
+                                                                    ("ppl", "chunk")) for part in ("short", "long"))
+              and isinstance(r["t"], str) and isinstance(r["kld"]["chunk"], int)
+              and all(isinstance(r["greedy_repeat"][k], int) for k in ("identical", "runs"))
+              and all(r["kld"]["band"][part] > 0 and (Path(out) / r["kld"]["captures"]["a"][part]).is_file()
+                      for part in ("short", "long")) and r["greedy_repeat"]["prompts"] > 0)
     except (ValueError, KeyError, TypeError):
         ok = False
     if not ok:
@@ -2063,25 +2069,19 @@ def instrument_line(out, eng):
 
 
 def greedy_runs(name, rows):
-    """The greedy answers of NAME's runs in out/outputs, one list of (text, reasoning) a run. Records with `t` are
-    the runs of the ledger rows given; older ones come in blocks of the panel's greedy prompts, in order."""
+    """The greedy answers of NAME's runs in out/outputs, one list of (text, reasoning) a run: the records stamped
+    with the run time of a ledger row given. Records from before the stamp cannot be told from a window's warm-up, so
+    they are not read."""
     f = OUT / "outputs" / f"{name}.jsonl"
     if not f.is_file():
         sys.exit(f"no {f}: GREEDY must be a config whose runs wrote their answers there")
-    recs = [json.loads(l) for l in open(f) if l.strip()]
-    recs = [x for x in recs if x["w"] == "greedy"]
-    times, runs, old = {r["t"] for r in rows}, {}, []
-    for x in recs:
-        if "t" in x:
-            if x["t"] in times:
-                runs.setdefault(x["t"], []).append((x["text"], x["reasoning"]))
-        else:
-            old.append((x["text"], x["reasoning"]))
-    if len(old) % len(GREEDY) or any(len(r) != len(GREEDY) for r in runs.values()):
+    times, runs = {r["t"] for r in rows}, {}
+    for x in map(json.loads, filter(str.strip, open(f))):
+        if x["w"] == "greedy" and x.get("t") in times:
+            runs.setdefault(x["t"], []).append((x["text"], x["reasoning"]))
+    if any(len(r) != len(GREEDY) for r in runs.values()):
         sys.exit(f"outputs/{name}.jsonl holds runs of greedy answers that are not whole runs of {len(GREEDY)}")
-    blocks = [old[i:i + len(GREEDY)] for i in range(0, len(old), len(GREEDY))]
-    rest = len(rows) - len(runs)  # ledger rows with no record of their run time: the last blocks; earlier ones warmed
-    return list(runs.values()) + (blocks[-rest:] if rest > 0 else [])
+    return list(runs.values())
 
 
 def instrument(args):
@@ -2098,14 +2098,26 @@ def instrument(args):
         sys.exit(f"A, B and CHUNK must be three captures, not {a}, {b} and {chunk}")
     rows = [r for r in map(json.loads, open(LEDGER)) if r["name"] == name and not void(r)]
     bins = {(r.get("prov") or {}).get("bin_sha256") for r in rows}
-    if len(rows) < 2 or len(bins) != 1:
+    if len(rows) < 2 or len(bins) != 1 or None in bins:
         sys.exit(f"{name}: {len(rows)} ledger rows on {len(bins)} binaries, void ones left out; the repeat needs 2 "
-                 "or more on one")
+                 "or more on one recorded binary")
     eng = engine(rows[0]["cfg"]["argv"])
     other = [e for e in kld_builds(a, b, chunk) if e and e != eng]
     if other:
         sys.exit(f"the captures ran on {', '.join(other)}, not {eng}, the build of {name}'s runs")
-    provs = [json.loads(f.read_text()) for f in (OUT / "kld" / f"{n}.prov.json" for n in (a, b, chunk)) if f.is_file()]
+    sha = next(iter(bins))
+    provs = {n: json.loads(f.read_text()) for n in (a, b, chunk) for f in [OUT / "kld" / f"{n}.prov.json"] if f.is_file()}
+    off = [n for n, x in provs.items() if x.get("bin_sha256") and x["bin_sha256"] != sha]
+    if off:
+        sys.exit(f"{', '.join(off)} ran on another binary than {name}'s runs ({sha[:12]})")
+    if a in provs and chunk in provs and "argv" in provs[a] and "argv" in provs[chunk]:
+        def bare(x):
+            v = x["argv"]
+            i = v.index("--prefill-chunk") if "--prefill-chunk" in v[:-1] else None
+            return (v if i is None else v[:i] + v[i + 2:]), x.get("env")
+        if bare(provs[a]) != bare(provs[chunk]):
+            sys.exit(f"{chunk} differs from {a} in more than --prefill-chunk: the band would measure that too")
+    provs = list(provs.values())
     for k in ("bin_sha256", "pack_config_sha256", "pack_files_sha256"):
         if len({x.get(k) for x in provs}) > 1:
             sys.exit(f"the captures record different {k}: A, B and CHUNK must be one build and pack")
@@ -2119,7 +2131,8 @@ def instrument(args):
         sys.exit(f"{chunk} ran at --prefill-chunk {width[chunk]}: the band needs one under {KLD_CHUNK_CAP}, the cap on "
                  f"a KLD capture's prefill chunk, and other than {a}'s ({width[a] or 'the default'}); use {BAND_CHUNK}")
     kld = {"aa": {}, "band": {}, "chunk": int(width[chunk]),
-           "captures": {"a": a, "b": b, "chunk": chunk}, "builds_recorded": all(kld_builds(a, b, chunk))}
+           "captures": {arm: {part: f"kld/{n}.{part}.json" for part in ("short", "long")}
+                        for arm, n in (("a", a), ("b", b), ("chunk", chunk))}, "builds_recorded": all(kld_builds(a, b, chunk))}
     ppl = {"a": {}, "chunk": {}}
     for (r, n), (_, c), part in zip(kld_pairs(a, b), kld_pairs(a, chunk), ("short", "long")):
         kld["aa"][part] = kld_stats(r, n, f"{b} against {a}, {part}")["mean"]
@@ -2128,7 +2141,7 @@ def instrument(args):
     if not all(kld["band"].values()):
         sys.exit(f"{chunk} against {a} reads KLD 0: no band, so no change could pass; check that the chunk width "
                  "reached the capture")
-    row = {"engine": eng, "bin_sha256": bins.pop(), "t": time.strftime("%F %T"), "harness": rows[0]["prov"]["harness"],
+    row = {"engine": eng, "bin_sha256": sha, "t": time.strftime("%F %T"), "harness": rows[0]["prov"]["harness"],
            "kld": kld, "ppl": ppl,
            "greedy_repeat": {"config": name, "runs": len(runs), "prompts": len(GREEDY), "identical": len(same),
                              "differ": [i for i in range(len(GREEDY)) if i not in same]}}

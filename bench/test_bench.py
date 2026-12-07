@@ -608,9 +608,19 @@ def cap(k=0.0012, ppl=8.2):
 # A complete instrument file: A/A 0, a band of 0.015 with a perplexity shift of 8.2 to 8.22 (0.24%).
 INSTRUMENT_FILE = {"engine": "26.12.1-stock", "bin_sha256": "abc", "t": "-", "harness": "h",
                    "kld": {"aa": {"short": 0.0, "long": 0.0}, "band": {"short": 0.015, "long": 0.015}, "chunk": 128,
-                           "captures": {"a": "aa1", "b": "aa2", "chunk": "c128"}, "builds_recorded": True},
+                           "captures": {arm: {p: f"kld/{n}.{p}.json" for p in ("short", "long")}
+                                        for arm, n in (("a", "aa1"), ("b", "aa2"), ("chunk", "c128"))}, "builds_recorded": True},
                    "ppl": {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}},
                    "greedy_repeat": {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 6, "differ": []}}
+
+
+def write_instrument(out, **change):
+    """A complete instrument file under out, with the A capture it names."""
+    (Path(out) / "instrument").mkdir(exist_ok=True)
+    (Path(out) / "kld").mkdir(exist_ok=True)
+    for part in ("short", "long"):
+        (Path(out) / "kld" / f"aa1.{part}.json").write_text(cap())
+    (Path(out) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE | change))
 
 
 class Kld(unittest.TestCase):
@@ -658,7 +668,8 @@ class Kld(unittest.TestCase):
                 b.kld({"name": "x", "argv": ["/b/26.12.1-stock/mlx-serve"]})
             self.assertEqual(calls, ["serve", "stop"])
             self.assertEqual(json.loads((self.d / "kld" / "x.prov.json").read_text()),
-                             {"engine": "26.12.1-stock", "prefill_chunk": None, "bin_sha256": "abc"})
+                             {"engine": "26.12.1-stock", "prefill_chunk": None, "argv": ["/b/26.12.1-stock/mlx-serve"],
+                              "env": None, "bin_sha256": "abc"})
             self.assertEqual(json.loads((self.d / "kld" / "x.short.json").read_text())["argv"][-2:],
                              ["--out", str(self.d / "kld" / "x.short.json")])
             self.assertEqual(json.loads((self.d / "kld" / "x.long.json").read_text())["argv"][-4:], b.KLD_LONG)
@@ -684,8 +695,7 @@ class Kld(unittest.TestCase):
         self.assertEqual(lists, [corpus.KLD_FILES])
 
     def instrumented(self, sha="abc"):
-        (self.d / "instrument").mkdir(exist_ok=True)
-        (self.d / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE | {"bin_sha256": sha}))
+        write_instrument(self.d, bin_sha256=sha)
 
     def test_compare_needs_the_instrument(self):
         """kldcompare gives no numbers for a build without an instrument check, nor for captures that record no
@@ -725,6 +735,18 @@ class Kld(unittest.TestCase):
             (self.d / "kld" / f"{n}.short.json").write_text(cap(k))
         got = b.kld_stats(self.d / "kld" / "a.short.json", self.d / "kld" / "x.short.json", "x")
         self.assertEqual((got["mean"], got["positions"]), (0.00004, 1))
+
+    def test_incomplete_instrument_files(self):
+        """A file without perplexities, with a band of 0, of another engine, or naming an A capture that is gone is
+        incomplete: no verdict reads it."""
+        for change in ({"ppl": {}}, {"kld": INSTRUMENT_FILE["kld"] | {"band": {"short": 0.0, "long": 0.0}}},
+                       {"engine": "other"}, {"greedy_repeat": {}}):
+            write_instrument(self.d, **change)
+            self.assertIn("is incomplete", b.instrument_missing(self.d, "26.12.1-stock", ["abc"]), change)
+        write_instrument(self.d)
+        self.assertIsNone(b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
+        (self.d / "kld" / "aa1.long.json").unlink()
+        self.assertIn("is incomplete", b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
 
     def test_band_verdict(self):
         """Within the band on KLD and perplexity is PASS-band; KLD over the band, or perplexity worse by more than
@@ -787,6 +809,13 @@ class Kld(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 b.instrument(["nomtp", "aa1", "aa2", "c128"])
             self.assertIn("other than aa1's (128)", str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"argv": ["x", "--port", "1"]}))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps(
+                {"prefill_chunk": "128", "argv": ["x", "--port", "1", "--kv-bits", "8", "--prefill-chunk", "128"]}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("differs from aa1 in more than --prefill-chunk", str(e.exception))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
             (self.d / "kld" / "aa1.prov.json").unlink()
             for part in ("short", "long"):
                 (self.d / "kld" / f"c128.{part}.json").write_text(cap(0.0))
@@ -800,7 +829,7 @@ class Kld(unittest.TestCase):
             (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"bin_sha256": "def"}))
             with self.assertRaises(SystemExit) as e:
                 b.instrument(["nomtp", "aa1", "aa2", "c128"])
-            self.assertIn("record different bin_sha256", str(e.exception))
+            self.assertIn("aa2 ran on another binary than nomtp's runs (abc)", str(e.exception))
             (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"engine": "26.12.2-stock"}))
             with self.assertRaises(SystemExit) as e:
                 b.instrument(["nomtp", "aa1", "aa2", "c128"])
@@ -1733,12 +1762,13 @@ class Server(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.gate_step(cfg, path, fns)
         self.assertIn("is incomplete", out.getvalue())
-        (self.d / "instrument" / f"{eng}.json").write_text(json.dumps(INSTRUMENT_FILE | {"bin_sha256": "other"}))
+        write_instrument(self.d, engine=eng, bin_sha256="other")
+        (self.d / "instrument" / "26.12.1-stock.json").rename(self.d / "instrument" / f"{eng}.json")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.gate_step(cfg, path, fns)
         self.assertIn("of another binary", out.getvalue())
-        (self.d / "instrument" / f"{eng}.json").write_text(json.dumps(
-            INSTRUMENT_FILE | {"bin_sha256": b.sha256(cfg["argv"][0])}))
+        write_instrument(self.d, engine=eng, bin_sha256=b.sha256(cfg["argv"][0]))
+        (self.d / "instrument" / "26.12.1-stock.json").rename(self.d / "instrument" / f"{eng}.json")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.gate_step(cfg, path, fns)
         self.assertIn("PASS mem: 1 of 1 rows", out.getvalue())
@@ -2140,8 +2170,7 @@ class KeepRule(unittest.TestCase):
             out = run_compare(ledger, "ctl", "vs", "up")
             self.assertIn("no verdict: no instrument check for 26.12.1-stock", out)
             self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
-            (Path(t) / "instrument").mkdir()
-            (Path(t) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE))
+            write_instrument(t)
             out = run_compare(ledger, "ctl", "vs", "up")
             self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.00e+00 short", out)
             self.assertTrue(out.rstrip().endswith("VERDICT KEEP"), out)
