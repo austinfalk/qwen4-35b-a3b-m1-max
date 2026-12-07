@@ -567,14 +567,20 @@ class Prompts(unittest.TestCase):
 
 
 # A stand-in for upstream's tests/inkling2_kld.py. collect builds its request as upstream's does and writes what it
-# was given; compare logs its files beside them and fails on a pack named `bad`.
+# was given; compare logs its files beside them, fails on a pack named `bad`, and reads the pack's {"kld", "ppl"} when
+# it holds them.
 FAKE_KLD = r"""
 import json, sys, urllib.request
 from pathlib import Path
 if sys.argv[1] == "compare":
     with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
         f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
-    print("mean KLD 0.0012 +/- 0.0001   median 0.0000   top-1 agreement 99.6%   ppl release 8.2 pack 8.2   (100 positions)")
+    try:
+        got = json.loads(Path(sys.argv[3]).read_text())
+    except ValueError:
+        got = {}
+    print(f"mean KLD {got.get('kld', 0.0012):.4f} +/- 0.0001   median 0.0000   top-1 agreement 99.6%   "
+          f"ppl release 8.200 pack {got.get('ppl', 8.2):.3f}   (100 positions)")
     sys.exit(Path(sys.argv[3]).name.startswith("bad."))
 req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
 out = sys.argv[sys.argv.index("--out") + 1]
@@ -582,6 +588,14 @@ if "--chars" in sys.argv and Path(out).name.startswith("bad."):
     raise SystemExit("collect failed")
 Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
 """
+
+
+# A complete instrument file: A/A 0, a band of 0.015 with a perplexity shift of 8.2 to 8.22 (0.24%).
+INSTRUMENT_FILE = {"engine": "26.12.1-stock", "bin_sha256": "abc", "t": "-", "harness": "h",
+                   "kld": {"aa": {"short": 0.0, "long": 0.0}, "band": {"short": 0.015, "long": 0.015}, "chunk": "512",
+                           "captures": {"a": "aa1", "b": "aa2", "chunk": "c512"}, "builds_recorded": True},
+                   "ppl": {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}},
+                   "greedy_repeat": {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 6, "differ": []}}
 
 
 class Kld(unittest.TestCase):
@@ -629,7 +643,7 @@ class Kld(unittest.TestCase):
                 b.kld({"name": "x", "argv": ["/b/26.12.1-stock/mlx-serve"]})
             self.assertEqual(calls, ["serve", "stop"])
             self.assertEqual(json.loads((self.d / "kld" / "x.prov.json").read_text()),
-                             {"engine": "26.12.1-stock", "bin_sha256": "abc"})
+                             {"engine": "26.12.1-stock", "prefill_chunk": None, "bin_sha256": "abc"})
             self.assertEqual(json.loads((self.d / "kld" / "x.short.json").read_text())["argv"][-2:],
                              ["--out", str(self.d / "kld" / "x.short.json")])
             self.assertEqual(json.loads((self.d / "kld" / "x.long.json").read_text())["argv"][-4:], b.KLD_LONG)
@@ -654,11 +668,9 @@ class Kld(unittest.TestCase):
                  and any(getattr(t, "id", None) == "CORPUS" for t in n.targets)]
         self.assertEqual(lists, [corpus.KLD_FILES])
 
-    def instrumented(self):
+    def instrumented(self, sha="abc"):
         (self.d / "instrument").mkdir(exist_ok=True)
-        (self.d / "instrument" / "26.12.1-stock.json").write_text(json.dumps(
-            {"t": "-", "greedy": {"identical": 6, "prompts": 6, "runs": 3},
-             "kld": {"ref": "aa1", "name": "aa2", "short": {"mean": 0.0, "top1": 100.0}, "long": {"mean": 0.0, "top1": 100.0}}}))
+        (self.d / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE | {"bin_sha256": sha}))
 
     def test_compare_needs_the_instrument(self):
         """kldcompare gives no numbers for a build without an instrument check, nor for captures that record no
@@ -671,49 +683,96 @@ class Kld(unittest.TestCase):
         self.assertIn("record no build", str(e.exception))
         with self.assertRaises(SystemExit) as e:
             b.kld_compare("control", "cand", "26.12.1-stock")
-        self.assertIn("no verdict: no instrument check for 26.12.1-stock", str(e.exception))
+        self.assertIn("NO VERDICT: no instrument check for 26.12.1-stock", str(e.exception))
         self.assertFalse((self.d / "kld" / "compared.log").exists())
         self.instrumented()
-        (self.d / "kld" / "cand.prov.json").write_text(json.dumps({"engine": "26.12.1-stock"}))
+        (self.d / "kld" / "cand.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "abc"}))
+        with self.assertRaises(SystemExit) as e:  # one capture records its build, the other none: name it
+            b.kld_compare("control", "cand")
+        self.assertIn("control record no build", str(e.exception))
+        (self.d / "kld" / "control.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "old"}))
+        with self.assertRaises(SystemExit) as e:  # a rebuilt binary in the same folder needs its own check
+            b.kld_compare("control", "cand")
+        self.assertIn("of another binary than old", str(e.exception))
+        (self.d / "kld" / "control.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "abc"}))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.kld_compare("control", "cand")
-        self.assertIn("instrument 26.12.1-stock (-): greedy 6/6 prompts identical over 3 runs", out.getvalue())
+        self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.0000 short", out.getvalue())
+        self.assertTrue(out.getvalue().rstrip().endswith("PASS-band"), out.getvalue())
+        (self.d / "instrument" / "26.12.1-stock.json").write_text("{}")
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "cand")
+        self.assertIn("is incomplete", str(e.exception))
+
+    def test_band_verdict(self):
+        """Within the band on KLD and perplexity is PASS-band; KLD over the band, or perplexity worse by more than
+        the band's own shift, is TRADE for the user; a perplexity gain passes; nothing says loss."""
+        inst = INSTRUMENT_FILE
+
+        def got(kld, ppl):
+            return {p: {"mean": kld, "ppl_ref": 10.0, "ppl_pack": ppl} for p in ("short", "long")}
+        self.assertTrue(b.numerics_verdict(got(0.010, 10.01), inst).endswith("\nPASS-band"))
+        self.assertTrue(b.numerics_verdict(got(0.010, 9.5), inst).endswith("\nPASS-band"))
+        out = b.numerics_verdict(got(0.020, 10.0), inst)
+        self.assertIn("TRADE: movement 0.0200 over band 0.0150 (short); the user decides", out)
+        out = b.numerics_verdict(got(0.010, 10.05), inst)
+        self.assertIn("TRADE: perplexity +0.50% over band 0.24% (short); the user decides", out)
+        self.assertIn("short: movement KLD 0.0100, band 0.0150; perplexity 10.000 to 10.050 (+0.50%), band 0.24%", out)
+        self.assertNotIn("loss", out.lower())
 
     def test_instrument(self):
-        """instrument reads a config's greedy runs (records of a run time, and older blocks without one) and the
-        A/A captures' KLD, and writes out/instrument/BUILD.json; runs on two binaries, one run, or captures on
-        another build refuse."""
+        """instrument reads a config's greedy runs (records of a run time, and older blocks without one; void rows
+        left out), the A/A captures' KLD and the CHUNK capture's band, and writes out/instrument/BUILD.json; runs
+        on two binaries, one run, captures on another build or of another binary, or a capture named twice
+        refuse."""
         argv = ["/b/26.12.1-stock/mlx-serve"]
         led = [{"name": "nomtp", "t": t, "cfg": {"argv": argv}, "prov": {"bin_sha256": "abc", "harness": "h"}}
                for t in ("t1", "t2")]
+        void = {**led[0], "t": "t0", "flags": ["BACKUP_RUNNING"], "prov": {"bin_sha256": "zzz"}}
         (self.d / "outputs").mkdir()
         recs = [{"w": "greedy", "text": f"a{i}", "reasoning": ""} for i in range(6)]  # a warm-up before `t`
         recs += [{"w": "greedy", "t": t, "text": f"a{i}" if i or t == "t1" else "b", "reasoning": ""}
                  for t in ("t1", "t2") for i in range(6)] + [{"w": "t1", "t": "t1", "text": "x", "reasoning": ""}]
         (self.d / "outputs" / "nomtp.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
-        for n in ("aa1", "aa2"):
+        for n, body in (("aa1", "{}"), ("aa2", '{"kld": 0.0}'), ("c512", '{"kld": 0.015, "ppl": 8.22}')):
             for part in ("short", "long"):
-                (self.d / "kld" / f"{n}.{part}.json").write_text("{}")
+                (self.d / "kld" / f"{n}.{part}.json").write_text(body)
+        (self.d / "kld" / "c512.prov.json").write_text(json.dumps({"prefill_chunk": "512"}))
         saved = b.LEDGER
         b.LEDGER = self.d / "ledger.jsonl"
         try:
-            b.LEDGER.write_text("".join(json.dumps(r) + "\n" for r in led))
+            b.LEDGER.write_text("".join(json.dumps(r) + "\n" for r in [void] + led))
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                b.instrument(["nomtp", "aa1", "aa2"])
+                b.instrument(["nomtp", "aa1", "aa2", "c512"])
             got = json.loads((self.d / "instrument" / "26.12.1-stock.json").read_text())
-            self.assertEqual(got["greedy"], {"name": "nomtp", "runs": 3, "prompts": 6, "identical": 5, "differ": [0]})
-            self.assertEqual(got["kld"]["short"], {"mean": 0.0012, "se": 0.0001, "median": 0.0, "top1": 99.6,
-                                                   "positions": 100.0})
+            self.assertEqual(got["greedy_repeat"], {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 5,
+                                                    "differ": [0]})
+            self.assertEqual(got["kld"]["aa"], {"short": 0.0, "long": 0.0})
+            self.assertEqual(got["kld"]["band"], {"short": 0.015, "long": 0.015})
+            self.assertEqual(got["kld"]["chunk"], "512")
+            self.assertEqual(got["ppl"], {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}})
             self.assertFalse(got["kld"]["builds_recorded"])
-            self.assertIn("greedy 5/6 prompts identical over 3 runs", out.getvalue())
+            self.assertIsNone(b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
+            self.assertIn("greedy 5/6 prompts repeat over 3 runs (reported, not gated)", out.getvalue())
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa1", "c512"])
+            self.assertIn("must be three captures", str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"bin_sha256": "abc"}))
+            (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"bin_sha256": "def"}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c512"])
+            self.assertIn("record different bin_sha256", str(e.exception))
             (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"engine": "26.12.2-stock"}))
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa2"])
+                b.instrument(["nomtp", "aa1", "aa2", "c512"])
             self.assertIn("the captures ran on 26.12.2-stock", str(e.exception))
             b.LEDGER.write_text(json.dumps(led[0]) + "\n" + json.dumps({**led[1], "prov": {"bin_sha256": "x"}}) + "\n")
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa2"])
+                b.instrument(["nomtp", "aa1", "aa2", "c512"])
             self.assertIn("2 ledger rows on 2 binaries", str(e.exception))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["gone", "aa1", "aa2", "c512"])
+            self.assertIn("0 ledger rows", str(e.exception))
         finally:
             b.LEDGER = saved
 
@@ -1634,6 +1693,15 @@ class Server(unittest.TestCase):
         (self.d / "instrument" / f"{eng}.json").write_text("{}")
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.gate_step(cfg, path, fns)
+        self.assertIn("is incomplete", out.getvalue())
+        (self.d / "instrument" / f"{eng}.json").write_text(json.dumps(INSTRUMENT_FILE | {"bin_sha256": "other"}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
+        self.assertIn("of another binary", out.getvalue())
+        (self.d / "instrument" / f"{eng}.json").write_text(json.dumps(
+            INSTRUMENT_FILE | {"bin_sha256": b.sha256(cfg["argv"][0])}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
         self.assertIn("PASS mem: 1 of 1 rows", out.getvalue())
 
     def longgates(self, mode, *flags):
@@ -2034,11 +2102,9 @@ class KeepRule(unittest.TestCase):
             self.assertIn("no verdict: no instrument check for 26.12.1-stock", out)
             self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
             (Path(t) / "instrument").mkdir()
-            (Path(t) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(
-                {"t": "-", "greedy": {"identical": 6, "prompts": 6, "runs": 2}, "kld": {
-                    "ref": "a", "name": "b", "short": {"mean": 0, "top1": 100}, "long": {"mean": 0, "top1": 100}}}))
+            (Path(t) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE))
             out = run_compare(ledger, "ctl", "vs", "up")
-            self.assertIn("instrument 26.12.1-stock (-): greedy 6/6", out)
+            self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.0000 short", out)
             self.assertTrue(out.rstrip().endswith("VERDICT KEEP"), out)
 
     def test_void_rows(self):

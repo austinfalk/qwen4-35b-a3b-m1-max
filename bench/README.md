@@ -215,16 +215,31 @@ none): the tok/s or mechanism metrics the change is for.
   reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
   rejected on another model's noise.
 
-**The instrument.** Before a build's numbers decide anything, check it
-against itself: two KLD captures of one config (`kld:A` and `kld:B`) and
-two or more runs of one config, then `bench.py instrument GREEDY A B`.
-It writes `out/instrument/BUILD.json`: how many greedy answers repeat
-exactly, and the A/A KLD and top-1 agreement. Without it for a row's
-build, `compare` gives `VERDICT NONE`, `kldcompare` prints no numbers,
-and a gate that passes prints `NO VERDICT` (a fail still fails). With it,
-each prints the build's A/A line: a change at or under it is the
-instrument's own. A `kld` capture records its build in `NAME.prov.json`;
-for one from before, `kldcompare REF NAME --engine BUILD` names it.
+**The instrument.** Before a build's numbers decide anything, check the
+instrument on it: three KLD captures of one config, `kld:A`, `kld:B` and
+`kld:CHUNK` (the same config with only `--prefill-chunk` changed), and two
+or more runs of one config, then `bench.py instrument GREEDY A B CHUNK`.
+It writes `out/instrument/BUILD.json`:
+
+- A against B, the repeatability: 0 is expected, as a repeat capture on
+  one build is bit-equal (measured on 26.12.2: six captures, three
+  processes, byte-identical).
+- CHUNK against A, the numerics band: its KLD and its perplexity shift,
+  what a change of float order alone moves (about 0.005-0.02 on Qwen4,
+  from the chunk-width tail positions).
+- How many greedy answers repeat over GREEDY's runs: reported, never
+  gated, since with MTP on they do not repeat.
+
+Without a complete file for a row's binary, `compare` gives `VERDICT NONE`,
+`kldcompare` prints no numbers, and a gate that passes prints
+`NO VERDICT` (a fail still fails). `kldcompare REF NAME` prints each
+part's movement against REF beside the band and the perplexity of both,
+then `PASS-band` when every part's KLD is within the band and its
+perplexity is no worse than the band's own shift, else `TRADE: ...; the
+user decides`. A change passes on numerics only with `PASS-band` and the
+gates passing; the gates stay a separate step. A `kld` capture records its
+build and prefill chunk in `NAME.prov.json`; for one from before,
+`kldcompare REF NAME --engine BUILD` names it.
 
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b
