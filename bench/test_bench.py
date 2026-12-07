@@ -5,7 +5,7 @@ standard library only.
 
   python3 bench/test_bench.py
 """
-import contextlib, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
+import contextlib, io, json, math, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
 import urllib.request, warnings
 from pathlib import Path
 
@@ -1842,11 +1842,12 @@ class KeepRule(unittest.TestCase):
     DOWN = [row("down", greedy_med=53.0, t1_med=50.2), row("down", greedy_med=53.5, t1_med=49.6)]
 
     def setUp(self):
-        self.saved = (b.NOISE, b.NOISE_PROVISIONAL)
-        b.NOISE, b.NOISE_PROVISIONAL = dict(FIXTURE_NOISE), False
+        self.saved = (b.NOISE, b.NOISE_KEY, b.NOISE_WINDOWS, b.NOISE_CONFOUND)
+        b.NOISE, b.NOISE_WINDOWS, b.NOISE_CONFOUND = dict(FIXTURE_NOISE), ["wa", "wb"], None
+        b.NOISE_KEY = {k: [v] for k, v in b.series(row("ctl")).items()}
 
     def tearDown(self):
-        b.NOISE, b.NOISE_PROVISIONAL = self.saved
+        b.NOISE, b.NOISE_KEY, b.NOISE_WINDOWS, b.NOISE_CONFOUND = self.saved
 
     def verdicts(self, ctrl, cand, targets=()):
         lines, verdict = b.keep_rule(ctrl, cand, targets)
@@ -1958,21 +1959,59 @@ class KeepRule(unittest.TestCase):
         cand = [mech_row("x", 1.95, t1_med=49.0), mech_row("x", 1.96, t1_med=49.5)]
         self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"])[1], "TRADE")
 
-    def test_provisional_noise_decides_nothing(self):
-        """While NOISE is another model's, every verdict reads PROVISIONAL with what it would be, and plan says
-        so first: KEEP, TRADE and REJECT never print alone."""
-        b.NOISE_PROVISIONAL = True
+    def test_noise_judges_only_its_series(self):
+        """NOISE gives a verdict only on rows of the series it was measured on, from two windows or more, with
+        nothing beside its runs. Otherwise compare prints why and VERDICT NONE, and plan warns first."""
         both = ["greedy_med", "t1_med"]
-        verdict = b.keep_rule(self.CTRL, self.UP, both)[1]
-        self.assertTrue(verdict.startswith("PROVISIONAL (would be KEEP): the noise table is"), verdict)
-        self.assertTrue(b.keep_rule(self.CTRL, self.DOWN, ["t1_med"])[1].startswith("PROVISIONAL (would be REJECT)"))
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
             ledger.write_text("".join(json.dumps({**r, "cfg": {"targets": both}}) + "\n" for r in self.CTRL + self.UP))
-            out = run_compare(ledger, "1", "2", "3", "vs", "up")
-        self.assertIn("VERDICT PROVISIONAL (would be KEEP)", out)
-        self.assertNotIn("VERDICT KEEP", out)
-        self.assertTrue(printed(b.plan, "3%", "greedy").startswith("PROVISIONAL: the noise table is"))
+            self.assertTrue(run_compare(ledger, "1", "2", "3", "vs", "up").rstrip().endswith("VERDICT KEEP"))
+            self.assertEqual(printed(b.plan, "3%", "greedy").splitlines()[0][:6], "metric")
+            for change, why in (({"NOISE_WINDOWS": ["w1b"]}, "NOISE comes from 1 window (w1b); it needs 2 or more"),
+                                ({"NOISE_CONFOUND": "a download ran"}, "NOISE is confounded: a download ran"),
+                                ({"NOISE_KEY": {**b.NOISE_KEY, "harness": ["abc"]}},
+                                 "ctl - is outside NOISE's series: harness unrecorded or uncommitted")):
+                saved = {k: getattr(b, k) for k in change}
+                for k, v in change.items():
+                    setattr(b, k, v)
+                try:
+                    out = run_compare(ledger, "1", "2", "3", "vs", "up")
+                    self.assertIn("no verdict: " + why, out)
+                    self.assertIn("VERDICT NONE: NOISE does not describe these runs", out)
+                    self.assertNotIn("KEEP", out.splitlines()[-1])
+                    if "NOISE_KEY" not in change:
+                        self.assertIn("compare will give no verdict: " + why, printed(b.plan, "3%", "greedy"))
+                finally:
+                    for k, v in saved.items():
+                        setattr(b, k, v)
+
+    def test_series(self):
+        """A row's series: the pack's and the binary's folders, the panel's efforts (from before rows recorded
+        them, the panel's first ones) and the harness commit."""
+        r = {"cfg": {"argv": ["/b/26.12.1-stock/mlx-serve", "--model", "/m/Qwen4-35B-A3B-8bit", "--port", "8002"]},
+             "prov": {"harness": "b3b56a8f60f3"}}
+        self.assertEqual(b.series(r), {k: v[0] for k, v in self.saved[1].items()})
+        self.assertEqual(b.series({**r, "panel_effort": b.PANEL_EFFORTS}), b.series(r))
+        self.assertIn("think=none", b.series({**r, "panel_effort": {**b.PANEL_EFFORTS, "think": "none"}})["effort"])
+        self.assertEqual(b.series({**r, "panel_effort": "minimal"})["effort"], "panel=minimal")  # Inkling's rows
+        self.assertIsNone(b.series({**r, "prov": {"harness": "b3b56a8f60f3", "harness_dirty": True}})["harness"])
+
+    def test_harness_in_series(self):
+        """A harness commit is in the series when the key names it or it descends from one the key names: main's
+        later commits stay in; a branch's commit, an unrecorded one, or a dirty tree do not."""
+        key = {**b.NOISE_KEY, "harness": ["b3b56a8f60f3", "56c32cc13ae6"]}
+        saved = b.NOISE_KEY
+        b.NOISE_KEY = key
+        try:
+            self.assertTrue(b.in_series("harness", "b3b56a8f60f3"))
+            self.assertFalse(b.in_series("harness", None))
+            if subprocess.run(["git", "-C", str(b.REPO), "cat-file", "-e", "1ec5a2e"], capture_output=True).returncode:
+                self.skipTest("a shallow clone without main's history")
+            self.assertTrue(b.in_series("harness", "1ec5a2e"))  # #18, after #12 on main
+            self.assertFalse(b.in_series("harness", "8505f20"))  # #10, before #12
+        finally:
+            b.NOISE_KEY = saved
 
     def test_zero_mechanism_has_no_ratio(self):
         """A sampled-only panel can run no copy round: copy_per_round reads 0 and gets no ratio, not a crash."""
@@ -2042,22 +2081,39 @@ class KeepRule(unittest.TestCase):
     def test_noise_of(self):
         rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
         self.assertEqual(b.noise_of(rows_), {"greedy_med": (round(1 / 53, 3), 3)})
+        other = [{**row("d", greedy_med=v), "cfg": {"argv": ["/b/26.12.2-stock/mlx-serve"]}} for v in (63.0, 63.0, 63.0)]
+        self.assertEqual(b.noise_of(rows_ + other), {"greedy_med": (round(math.sqrt(2 * (1 / 53) ** 2 / 4), 3), 6)})
 
     def test_noise_prints_the_replacement(self):
-        """`bench.py noise` over three control rows prints a NOISE line to paste in, with each metric's noise."""
+        """`bench.py noise` over control rows of two windows prints NOISE, its key and its windows to paste in. Rows
+        of one window, or of none known, print no replacement."""
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
-            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL))
-            out = printed(b.noise, "--ledger", str(ledger), "ctl")
-        line = next(l for l in out.splitlines() if l.startswith("NOISE = "))
-        self.assertEqual(json.loads(line[len("NOISE = "):]), {m: cv for m, (cv, _) in b.noise_of(self.CTRL).items()})
-        self.assertIn("NOISE_PROVISIONAL = False", out)
+            ledger.write_text("".join(json.dumps({**r, "window": w}) + "\n" for r, w in zip(self.CTRL, ("wa", None, None))))
+            out = printed(b.noise, "--ledger", str(ledger), "1", "--window", "wb", "2", "3")
+            self.assertIn("windows: wa, wb", out)
+            lines = {l.split(" = ")[0]: json.loads(l.split(" = ", 1)[1]) for l in out.splitlines() if " = " in l}
+            self.assertEqual(lines["NOISE"], {m: cv for m, (cv, _) in b.noise_of(self.CTRL).items()})
+            self.assertEqual(lines["NOISE_KEY"], {k: [v] for k, v in b.series(self.CTRL[0]).items()})
+            self.assertEqual(lines["NOISE_WINDOWS"], ["wa", "wb"])
+            lone = {**row("new", greedy_med=60.0), "cfg": {"argv": ["/b/26.12.2-stock/mlx-serve"]}, "window": "wc"}
+            with open(ledger, "a") as f:
+                f.write(json.dumps(lone) + "\n")
+            out = printed(b.noise, "--ledger", str(ledger), "1", "--window", "wb", "2", "3", "4")
+            self.assertIn("left out, the only run of its setup: new -", out)
+            self.assertIn("windows: wa, wb", out)
+            self.assertEqual(json.loads(out.split("NOISE_KEY = ")[1].splitlines()[0])["engine"], [None])
+            for argv, why in ((["1", "2", "3"], "2 row(s) record no window"), (["--window", "wa", "1", "2", "3"],
+                                                                               "the rows come from 1 window")):
+                out = printed(b.noise, "--ledger", str(ledger), *argv)
+                self.assertIn("no replacement: " + why, out)
+                self.assertNotIn("NOISE = ", out)
 
     def test_noise_rows_are_known(self):
         """Every metric has a row in the real table, measured here, the mechanism ones included, and no row names
         anything else."""
         self.assertEqual(set(self.saved[0]), {m for m, _ in b.METRICS})
-        self.assertFalse(self.saved[1])
+        self.assertEqual(set(self.saved[1]), set(b.series({})))
 
 
 if __name__ == "__main__":

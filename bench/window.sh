@@ -156,6 +156,7 @@ mkdir "$LOCK" 2>/dev/null || {
 # while this pid lives.
 printf '%s\n%s\n' $$ "$H" >"$LOCK/window"
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
+export BENCH_WINDOW="$name"  # run() records it in each ledger row, so bench.py noise can count windows
 step=
 release() {
 	trap '' INT TERM HUP  # finish: an interrupted release would leave a step server running or the lock held
