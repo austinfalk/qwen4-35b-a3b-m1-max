@@ -18,7 +18,7 @@ only. Run it inside bench/window.sh, which stops any production server first and
                                           TRADE, once each capture's build has an instrument check
   python3 bench/bench.py instrument GREEDY A B CHUNK   one build's instrument check: KLD captures A and B of one
                                           config (repeatability), CHUNK with only --prefill-chunk changed (the
-                                          numerics band), GREEDY's runs' greedy answers; out/instrument/BUILD.json
+                                          numerics band), GREEDY's runs' greedy answers; BENCH_OUT/instrument/BUILD.json
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
                                           one session of ~64K and then ~128K tokens, less to fit the server's context
   python3 bench/bench.py probe            this GPU's FP16 matmul peak and read bandwidth (bench/probe.py, MLX_PY)
@@ -2182,7 +2182,7 @@ INSTRUMENT_KEYS = {"engine", "bin_sha256", "kld", "ppl", "greedy_repeat"}
 
 
 def instrument_missing(out, eng, shas=()):
-    """Why there is no complete instrument check for build ENG under out/instrument, of the binaries shas (the
+    """Why there is no complete instrument check for build ENG under BENCH_OUT/instrument, of the binaries shas (the
     sha256 the rows recorded, when they did), or None."""
     p = Path(out) / "instrument" / f"{eng}.json"
     how = "run bench.py instrument GREEDY A B CHUNK on it"
@@ -2216,7 +2216,7 @@ def instrument_line(out, eng):
 
 
 def greedy_runs(name, rows):
-    """The greedy answers of NAME's runs in out/outputs, one list of (text, reasoning) a run: the records stamped
+    """The greedy answers of NAME's runs in BENCH_OUT/outputs, one list of (text, reasoning) a run: the records stamped
     with the run time of a ledger row given. Records from before the stamp cannot be told from a window's warm-up, so
     they are not read."""
     f = OUT / "outputs" / f"{name}.jsonl"
@@ -2236,7 +2236,7 @@ def instrument(args):
     expected: a repeat capture is bit-equal). CHUNK, the same config with only --prefill-chunk changed, sets the
     numerics band: its KLD and perplexity shift against A, what a change of float order alone moves. GREEDY's runs (a
     config's name in the ledger, all on one binary) report how often greedy answers repeat, without gating it: with
-    MTP on they do not. Writes out/instrument/BUILD.json, which compare, kldcompare and the gates need."""
+    MTP on they do not. Writes BENCH_OUT/instrument/BUILD.json, which compare, kldcompare and the gates need."""
     if len(args) != 4:
         sys.exit("usage: bench.py instrument GREEDY A B CHUNK  (GREEDY a config's name with 2 or more runs in the "
                  "ledger; A and B two kld captures of one config; CHUNK one of it with only --prefill-chunk changed)")

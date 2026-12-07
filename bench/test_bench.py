@@ -769,7 +769,7 @@ class Kld(unittest.TestCase):
 
     def test_instrument(self):
         """instrument reads a config's greedy runs (records of a run time, and older blocks without one; void rows
-        left out), the A/A captures' KLD and the CHUNK capture's band, and writes out/instrument/BUILD.json; runs
+        left out), the A/A captures' KLD and the CHUNK capture's band, and writes BENCH_OUT/instrument/BUILD.json; runs
         on two binaries, one run, captures on another build or of another binary, or a capture named twice
         refuse."""
         argv = ["/b/26.12.1-stock/mlx-serve"]
@@ -2269,7 +2269,7 @@ class KeepRule(unittest.TestCase):
         self.assertEqual(self.verdicts(ctrl, cand), ({"greedy_med": "-", "startup_s": "info"}, "NEUTRAL"))
 
     def test_compare_needs_the_instrument(self):
-        """A row's build without out/instrument/BUILD.json beside the ledger gets VERDICT NONE; with it, the verdict
+        """A row's build without BENCH_OUT/instrument/BUILD.json beside the ledger gets VERDICT NONE; with it, the verdict
         and the build's A/A line."""
         both = ["greedy_med", "t1_med"]
         cfg = {"targets": both, "argv": ["/b/26.12.1-stock/mlx-serve"]}

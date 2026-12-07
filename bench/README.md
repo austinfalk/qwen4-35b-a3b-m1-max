@@ -233,7 +233,7 @@ none): the tok/s or mechanism metrics the change is for.
 instrument on it: three KLD captures of one config, `kld:A`, `kld:B` and
 `kld:CHUNK` (the same config with only `--prefill-chunk 128` added), and two
 or more runs of one config, then `bench.py instrument GREEDY A B CHUNK`.
-It writes `out/instrument/BUILD.json`:
+It writes `BENCH_OUT/instrument/BUILD.json`:
 
 - A against B, the repeatability: 0 is expected, as a repeat capture on
   one build is bit-equal (measured on 26.12.2: six captures, three
