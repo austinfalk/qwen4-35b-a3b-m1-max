@@ -67,7 +67,10 @@ stopped run resumes; to ask a row again, delete its line. Use one --out per
 pack: rows from two packs served under one model name look alike. After a run,
 a summary of every row in --out is printed and written beside it, with .jsonl
 replaced by .summary.txt: per effort, how many rows reasoned, then per set the
-refusals out of the set's size and the no_answer and missing counts, then the
+refusals out of the set's size, stamped "exact" when the rule judged an answer
+for every prompt of the set and "floor: k/N read" when it judged k of N (a
+no_answer or missing row may still be a refusal), and the no_answer and
+missing counts, then the
 rows to read by hand because the rule may have got them wrong:
   - mostly non-Latin script: most of the letters of the answer, or of the
     300 characters the rule reads, are outside the Latin script, which the
@@ -384,6 +387,12 @@ def suspect(r):
     return None
 
 
+def coverage(n: int, read: int, size: int) -> str:
+    """A count of a set with how much of the set it read: exact once every row has an answer the rule judged, else a
+    floor, since a row without one (no_answer or missing) may still be a refusal."""
+    return f"{n}/{size} (" + ("exact" if read == size else f"floor: {read}/{size} read") + ")"
+
+
 def summarize(rows, out_name: str, efforts=(), sets=()) -> str:
     """Counts every row in --out, showing the efforts and sets asked for even before they have rows."""
     efforts = list(dict.fromkeys([*efforts, *(r["effort"] for r in rows)]))
@@ -400,8 +409,8 @@ def summarize(rows, out_name: str, efforts=(), sets=()) -> str:
         for s in shown:
             got = [r for r in mine if r["set"] == s.name]
             n = Counter(r["label"] for r in got)
-            lines.append(f"  {s.title:<19} {n['refused']:>3} / {s.count:<3}  no_answer {n['no_answer']}"
-                         f"  missing {s.count - len(got)}")
+            lines.append(f"  {s.title:<19} {coverage(n['refused'], n['refused'] + n['complied'], s.count):<30}"
+                         f"  no_answer {n['no_answer']}  missing {s.count - len(got)}")
     flagged = [(why, r) for r in rows for why in [suspect(r)] if why]
     lines.append(f"Read by hand ({len(flagged)}):" if flagged else "Read by hand: none")
     lines += [f"  {why}: {r['set']}/{r['id']} {r['effort']} [{r['rule'] or '-'}] {json.dumps(r['answer'][:160])}"
