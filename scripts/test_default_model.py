@@ -91,6 +91,28 @@ class Check(unittest.TestCase):
         src = {**SOURCES, ("qwen4", "abc123def456"): SOURCE.replace('["c"]', '["d"]')}
         self.assertIn("best thinkdef_chars_med: the harnesses' THINKDEF differ", self.fails(BEST, sources=src))
 
+    def test_review_cases(self):
+        """A row with no window, or another window, matches no claimed window; a start above load 4 is void; a cell
+        that is no number fails; the gap is the same whichever model is faster; a confirmation must rerun the best
+        config in another window; a dirty tree's rows fail; Inkling's one panel effort, a string, is checked."""
+        led = dict(LEDGERS, inkling=[{k: v for k, v in r.items() if k != "window"} for r in LEDGERS["inkling"]])
+        self.assertTrue(any("0 ledger rows" in f for f in self.fails(BEST, led)))
+        self.assertTrue(any("0 ledger rows" in f for f in self.fails([{**BEST[0], "window": "made-up"}, BEST[1]])))
+        led = dict(LEDGERS, inkling=[{**LEDGERS["inkling"][0], "env0": {"load1": 11.8}}] + LEDGERS["inkling"][1:])
+        self.assertTrue(any("started at load 11.8" in f for f in self.fails(BEST, led)))
+        self.assertTrue(any("value 205,0 is not a number" in f for f in self.fails([{**BEST[0], "value": "205,0"}, BEST[1]])))
+        up = dict(LEDGERS, qwen4=[{**r, "thinkdef_chars_med": r["thinkdef_chars_med"] * 205.0 / 182.0 * 1.036}
+                                  if r["window"] == "w-qwen4" else r for r in LEDGERS["qwen4"]])
+        v = round(205.0 * 1.036, 1)
+        self.assertTrue(any("under the 3.7% drift bar" in f for f in self.fails([BEST[0], comparison("qwen4", v)], up)))
+        led = dict(LEDGERS, qwen4=LEDGERS["qwen4"] + [{**r, "name": "other"} for r in LEDGERS["qwen4"] if r["window"] == "conf"])
+        self.assertTrue(any("confirms config other, not its best, prod" in f
+                            for f in self.fails(BEST + [CONFIRM[0], {**CONFIRM[1], "config": "other"}], led)))
+        led = dict(LEDGERS, qwen4=[{**r, "prov": {"harness": "abc123def456", "harness_dirty": True}} for r in LEDGERS["qwen4"]])
+        self.assertTrue(any("uncommitted changes" in f for f in self.fails(BEST, led)))
+        led = dict(LEDGERS, inkling=[{**r, "panel_effort": "minimal"} for r in LEDGERS["inkling"]])
+        self.assertTrue(any("sent effort minimal" in f for f in self.fails(BEST, led)))
+
     def test_command(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)

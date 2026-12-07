@@ -18,6 +18,7 @@ METRICS = {"thinkdef_chars_med": ("chars/s", "thinkdef", lambda r, chars: r["thi
 METRICS.update({f"{k}_chars_s": ("chars/s", "prefill", lambda r, chars, k=k: r[f"{k}_med"] * chars[k] / r[f"{k}_tokens"])
                 for k in PREFILL})
 VOID = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING", "IO_BUSY", "GPU_FAULT"}
+MAX_LOAD1 = 4.0  # bench.py's void(): a row started above this load average is void too
 BUILD = "26.12.2"  # the mlx-serve release both models run: a binary's folder starts with it
 # The drift of one setup between windows: Inkling 2 Mini's c2 and c4 aggregates, about 3.7% (the Inkling repo's
 # ledger). Best rows of two models that differ by less on a metric need a confirmation window for it.
@@ -64,7 +65,16 @@ def effort_of(row, workload):
     """The effort a ledger row's panel sent for a workload, `default` for none, or None when the row records none
     per workload."""
     e = row.get("panel_effort")
+    if isinstance(e, str):  # the Inkling harness records one effort for the panel's effort-sensitive workloads
+        return e
     return (e.get(workload) or "default") if isinstance(e, dict) else None
+
+
+def void(row):
+    """Why bench.py would void a row, or None: a void flag, or a start above MAX_LOAD1."""
+    bad = sorted(VOID & set(row.get("flags", [])))
+    load = (row.get("env0") or {}).get("load1", 0)
+    return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
 def series(row):
@@ -92,11 +102,19 @@ def check(rows, ledgers, sources):
         if not c["n"].isdigit() or int(c["n"]) < MIN_N[c["role"]]:
             fails.append(f"{where}: n {c['n']}; {MIN_N[c['role']]} or more")
             continue
+        try:
+            claimed = float(c["value"])
+        except ValueError:
+            fails.append(f"{where}: value {c['value']} is not a number")
+            continue
         got = [r for r in ledgers.get(c["model"], []) if r.get("name") == c["config"]
-               and series(r) == (c["build"], c["pack"], c["harness"]) and r.get("window", c["window"]) == c["window"]]
-        void = [r for r in got if VOID & set(r.get("flags", []))]
-        if void:
-            fails.append(f"{where}: {len(void)} void row(s) among them, flagged {sorted(VOID & set(void[0]['flags']))}")
+               and series(r) == (c["build"], c["pack"], c["harness"]) and r.get("window") == c["window"]]
+        bad = [w for r in got for w in [void(r)] if w]
+        if bad:
+            fails.append(f"{where}: {len(bad)} void row(s) among them: {bad[0]}")
+        dirty = [r for r in got if (r.get("prov") or {}).get("harness_dirty")]
+        if dirty:
+            fails.append(f"{where}: {len(dirty)} row(s) ran from a tree with uncommitted changes")
         if len(got) != int(c["n"]):
             fails.append(f"{where}: {len(got)} ledger rows of {c['config']} on {c['build']}, {c['pack']}, harness "
                          f"{c['harness']}, window {c['window']}; the row says {c['n']}")
@@ -111,12 +129,13 @@ def check(rows, ledgers, sources):
         except (KeyError, TypeError, ZeroDivisionError) as e:
             fails.append(f"{where}: a row lacks {e}")
             continue
-        if abs(v - float(c["value"])) > 0.05:
+        if abs(v - claimed) > 0.05:
             fails.append(f"{where}: value {c['value']}; the rows' median is {v}")
         sent = {effort_of(r, workload) for r in got} - {None}
         if sent - {"default"}:
             fails.append(f"{where}: the rows sent effort {', '.join(sorted(sent))}")
-        chosen.setdefault((c["role"], c["metric"]), {}).setdefault(c["model"], []).append((c["window"], v, got, consts))
+        chosen.setdefault((c["role"], c["metric"]), {}).setdefault(c["model"], []).append(
+            (c["window"], v, got, consts, c["config"]))
     for (role, metric), by in chosen.items():
         if set(by) != set(MODELS):
             fails.append(f"{role} {metric}: only {', '.join(sorted(by))}; the comparison needs both models")
@@ -124,16 +143,22 @@ def check(rows, ledgers, sources):
         if any(len(v) > 1 for v in by.values()):
             fails.append(f"{role} {metric}: one row a model")
             continue
-        (wa, va, a, ca), (wb, vb, b, cb) = by[MODELS[0]][0], by[MODELS[1]][0]
+        (wa, va, a, ca, _), (wb, vb, b, cb, _) = by[MODELS[0]][0], by[MODELS[1]][0]
         for k in ("THINKDEF", "PREFILL_CHARS"):
             if ca[k] != cb[k]:
                 fails.append(f"{role} {metric}: the harnesses' {k} differ")
         if role == "best":
-            gap = abs(va / vb - 1) if vb else 0.0
+            gap = abs(va - vb) / min(va, vb) if min(va, vb) > 0 else 0.0
             if gap < DRIFT_BAR and ("confirm", metric) not in chosen:
                 fails.append(f"best {metric}: the models differ by {gap:.1%}, under the {DRIFT_BAR:.1%} drift bar; "
                              "confirm it in an alternating window (role confirm)")
             continue
+        best = chosen.get(("best", metric), {})
+        for m in MODELS:
+            if m in best and best[m][0][4] != by[m][0][4]:
+                fails.append(f"confirm {metric}: {m} confirms config {by[m][0][4]}, not its best, {best[m][0][4]}")
+            if m in best and best[m][0][0] == by[m][0][0]:
+                fails.append(f"confirm {metric}: {m}'s confirmation is in its best rows' window, {by[m][0][0]}")
         if wa != wb or len(a) != len(b):
             fails.append(f"confirm {metric}: {len(a)} runs of {MODELS[0]} in {wa}, {len(b)} of {MODELS[1]} in {wb}; "
                          "one window, the same count each")

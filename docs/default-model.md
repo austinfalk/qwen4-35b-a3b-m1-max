@@ -79,12 +79,15 @@ metric.
 `PATH` is each repo's checkout. Its ledger is `bench/out/ledger.jsonl`
 there unless `--ledger MODEL=FILE` names another. It fails unless every
 row meets the conditions above: the build, the unit, the effort and `n`;
-`n` ledger rows of that config, build, pack, harness and window, none
-void; their median is `value`; a row that records its panel's efforts
-sent none; both models have `best` rows for each metric, on panels with
-the same prompts; and, for a metric whose `best` rows differ by less than
-the drift bar, `confirm` rows of both models in one window, alternating
-one for one, the same count each.
+`n` ledger rows of that config, build, pack, harness and window (a row
+that records no window matches none), none void (flagged, or started
+above load 4) and none from a tree with uncommitted changes; their
+median is `value`; a row that records its panel's efforts sent none;
+both models have `best` rows for each metric, on panels with the same
+prompts; and, for a metric whose `best` rows differ by less than the
+drift bar (the gap over the smaller value), `confirm` rows of both
+models in one window other than their best rows', of their best
+configs, alternating one for one, the same count each.
 
 ## The comparison
 
