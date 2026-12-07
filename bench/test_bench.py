@@ -1948,9 +1948,9 @@ class KeepRule(unittest.TestCase):
         self.assertEqual(b.keep_rule(ctrl, at_bar, both)[1], "KEEP")
         for cand, why in (([{**r, "greedy": req(0)} for r in self.UP], "greedy reasoning_chars: candidate median 0, "
                                                                           "control 1000, one is 0, over its 1.7x bar"),
-                          ([{**r, "greedy": req(1701)} for r in self.UP], "1.70x, over its 1.7x bar"),
+                          ([{**r, "greedy": req(1701)} for r in self.UP], "1.701x, over its 1.7x bar"),
                           ([{**r, "greedy": req(1000, n=300)} for r in self.UP], "greedy n: candidate median 300, "
-                                                                                 "control 384, 1.28x, over its 1.25x bar")):
+                                                                                 "control 384, 1.280x, over its 1.25x bar")):
             lines, verdict = b.keep_rule(ctrl, cand, both)
             self.assertTrue(verdict.startswith("DIFFERENT TEXT"), verdict)
             self.assertNotIn("KEEP", verdict)
@@ -1958,6 +1958,9 @@ class KeepRule(unittest.TestCase):
         none = [{**r, "greedy": req(0)} for r in self.CTRL]
         self.assertEqual(b.keep_rule(none, [{**r, "greedy": req(0)} for r in self.UP], both)[1], "KEEP")
         self.assertEqual(b.text_differs(self.CTRL, self.UP), [])  # rows with no requests: nothing to compare
+        one = [{**self.UP[0], "greedy": req(1740)}]  # an arm of one run reads against the wider one-run bars
+        self.assertEqual(b.text_differs(ctrl, one), [])
+        self.assertIn("over its 1.75x bar", b.text_differs(ctrl, [{**self.UP[0], "greedy": req(1760)}])[0])
 
     def test_void_rows(self):
         self.assertIsNone(b.void(row("c")))

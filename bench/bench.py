@@ -1269,12 +1269,16 @@ def void(row):
 # rows), and at least 1.25. A median of 0 against one above it always differs: no A/A pair showed one.
 TEXT_BAR = {"greedy": (1.7, 1.25), "t1": (2.2, 1.25), "edit": (12.5, 2.2), "think": (2.1, 1.25),
             "thinkdef": (2.6, 1.6)}
+# The same for an arm of one run, from pairs of single runs, which spread wider: Inkling r4's two runs (ledger rows 150
+# and 154) read 2.64x on thinkdef's reasoning, and one control pair 14.9x on the edits'.
+TEXT_BAR_ONE = {"greedy": (1.75, 1.3), "t1": (2.6, 1.5), "edit": (18.7, 2.5), "think": (2.5, 1.25),
+                "thinkdef": (3.3, 1.75)}
 
 
 def text_differs(ctrl, cand):
     """Where the arms' text differs past TEXT_BAR: one line a workload and measure, empty when none does."""
     out = []
-    for w, bars in TEXT_BAR.items():
+    for w, bars in (TEXT_BAR_ONE if min(len(ctrl), len(cand)) < 2 else TEXT_BAR).items():
         for field, bar in zip(("reasoning_chars", "n"), bars):
             a, b = ([q[field] for r in arm for q in r.get(w) or [] if field in q] for arm in (ctrl, cand))
             if not a or not b:
@@ -1283,8 +1287,8 @@ def text_differs(ctrl, cand):
             lo, hi = sorted((ma, mb))
             ratio = hi / lo if lo else (math.inf if hi else 1.0)
             if ratio > bar:
-                how = f"{ratio:.2f}x" if lo else "one is 0"
-                out.append(f"{w} {field}: candidate median {mb:g}, control {ma:g}, {how}, over its {bar}x bar")
+                how = f"{ratio:.3f}x" if lo else "one is 0"
+                out.append(f"{w} {field}: candidate median {mb:g}, control {ma:g}, {how}, over its {bar:g}x bar")
     return out
 
 
