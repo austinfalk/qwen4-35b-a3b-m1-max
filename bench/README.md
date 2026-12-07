@@ -263,7 +263,7 @@ do it when you plan the window), or *(not yet)*.
 | Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
 | Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
-| Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's and 26.12.2's source; *(not yet)* seen on a real boot |
+| Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's and 26.12.2's source; passing on 11 real 26.12.2 boots, the failure *(not yet)* seen |
 | Count tokens with the pack's tokenizer, not the server's count | done |
 | A unique nonce opens each prefill, follow-up, depth, long-session, needle and growth prompt, so no cache hits | done |
 | Score each workload as the median of its prompts, and as total tokens over total time | done |

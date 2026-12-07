@@ -120,10 +120,10 @@ the context. They pay where text repeats, as in whole-file edits.
 | 8 | 7.0 | 230 tok/s |
 | 8 | 4.0 | 131 tok/s |
 
-Whether n-gram drafts and MTP run together on Qwen4 in v26.12.1 is not yet
-checked. A DFlash2 drafter for Qwen4-35B-A3B exists as a GGUF
-(dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF, `dflash2/`); v26.12.1's Qwen4
-plugin names no DFlash path, so it is a later candidate.
+Whether n-gram drafts and MTP run together on Qwen4 in v26.12.1 or v26.12.2 is
+not yet checked. A DFlash2 drafter for Qwen4-35B-A3B exists as a GGUF
+(dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF, `dflash2/`); the Qwen4 plugin of
+v26.12.1 and v26.12.2 names DFlash only in comments, so it is a later candidate.
 
 **Several streams.** Dense weights are read once a step for all streams, so
 the ceiling grows with concurrency: 151 tok/s in all at 2 streams and 207 at
@@ -191,7 +191,7 @@ the rest is read from the SSD when a token needs it (inferred).
 
 1. The FP16 peak, with large square matrix products (4096 and 8192), and the
    read bandwidth again with the same `mx.sum` probe.
-2. The plain decode step of stock v26.12.1 on our pack, against 10.1 ms.
+2. The plain decode step of stock v26.12.2 on our pack, against 10.1 ms.
 3. KV bytes a token, from GPU memory at 0, 64K and 128K tokens of context,
    against 21,120.
 4. MTP acceptance and decode at depths 1 and 2, on greedy code and on
