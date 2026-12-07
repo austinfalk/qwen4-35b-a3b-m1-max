@@ -219,6 +219,15 @@ none): the tok/s or mechanism metrics the change is for.
   a table from fewer than 2 windows, or one with `NOISE_CONFOUND` set gets
   `VERDICT NONE` and the reasons, `no verdict: ...`; `plan` warns of the
   same first.
+- Arms that generated **different text** get no verdict: `DIFFERENT TEXT`
+  and the workloads that differ. For each workload, the arms' medians over
+  every request of the reasoning's characters, and of the tokens generated,
+  must lie within `TEXT_BAR` of each other (a ratio, 1.3 to 3.85 by
+  workload), and an arm that does not reason never meets one that does.
+  Each bar is 1.25 times the widest such ratio between arms of 2 or 3 runs
+  of one setup in this repo's ledger and Inkling 2 Mini's, void rows left
+  out. An arm of one run reads against `TEXT_BAR_ONE` (1.3 to 6.25), from
+  pairs of single runs, which spread wider.
 
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b

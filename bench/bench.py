@@ -1305,6 +1305,37 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
+# Arms that generated different text time different work, so compare gives no verdict on them. For each workload,
+# the bar on the larger over the smaller of the arms' medians, over every request, of the reasoning's characters and
+# of the tokens generated. Each is 1.25 times the largest such ratio between two arms of 2 or 3 runs of one name,
+# build and harness commit, void rows left out, in this repo's ledger and the sibling Inkling 2 Mini repo's on
+# 2026-12-06 (21 and 219 rows), rounded up to 0.05, and at least 1.25. The widest: edit reasoning 3.06x (Inkling's
+# control), thinkdef reasoning 2.07x (r4), t1 reasoning 1.78x. A median of 0 against one above it always differs: no
+# A/A pair showed one.
+TEXT_BAR = {"greedy": (1.7, 1.3), "t1": (2.25, 1.3), "edit": (3.85, 2.2), "think": (2.1, 1.3), "thinkdef": (2.6, 1.6)}
+# The same for an arm of one run, from pairs of single runs, which spread wider: edit reasoning 4.98x (Inkling's
+# control), thinkdef reasoning 2.64x (r4's ledger rows 150 and 154).
+TEXT_BAR_ONE = {"greedy": (1.75, 1.35), "t1": (2.6, 1.5), "edit": (6.25, 2.5), "think": (2.5, 1.3),
+                "thinkdef": (3.3, 1.75)}
+
+
+def text_differs(ctrl, cand):
+    """Where the arms' text differs past TEXT_BAR: one line a workload and measure, empty when none does."""
+    out = []
+    for w, bars in (TEXT_BAR_ONE if min(len(ctrl), len(cand)) < 2 else TEXT_BAR).items():
+        for field, bar in zip(("reasoning_chars", "n"), bars):
+            a, b = ([q[field] for r in arm for q in r.get(w) or [] if field in q] for arm in (ctrl, cand))
+            if not a or not b:
+                continue
+            ma, mb = statistics.median(a), statistics.median(b)
+            lo, hi = sorted((ma, mb))
+            ratio = hi / lo if lo else (math.inf if hi else 1.0)
+            if ratio > bar:
+                how = f"{ratio:.3f}x" if lo else "one is 0"
+                out.append(f"{w} {field}: candidate median {mb:g}, control {ma:g}, {how}, over its {bar:g}x bar")
+    return out
+
+
 def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
     verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
@@ -1316,7 +1347,8 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     more than one other metric shows one. A lone weak loss on another metric asks for a rerun instead.
 
     Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
-    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL."""
+    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL. Arms
+    whose text differs past TEXT_BAR get DIFFERENT TEXT instead."""
     rng = random.Random(0)
     lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
@@ -1376,6 +1408,10 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         verdict = f"CONFIRM: rerun {m} with {need} runs an arm, for its {loss:.1%} loss"
     else:
         verdict = "KEEP" if gains else "NEUTRAL"
+    differs = text_differs(ctrl, cand)
+    if differs:
+        lines += [f"different text: {d}" for d in differs]
+        verdict = "DIFFERENT TEXT: the arms generated different text, so their speeds time different work"
     return lines, verdict
 
 
