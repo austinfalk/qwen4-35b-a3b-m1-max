@@ -1537,7 +1537,7 @@ def series(row):
     model = Path(argv[argv.index("--model") + 1]).name if "--model" in argv[:-1] else None
     efforts = row.get("panel_effort", EFFORTS_BEFORE)
     prov = row.get("prov") or {}
-    return {"model": model, "engine": Path(argv[0]).parent.name if argv else None,
+    return {"model": model, "engine": engine(argv),
             "effort": f"panel={efforts}" if isinstance(efforts, str) else
             " ".join(f"{w}={e or 'default'}" for w, e in sorted(efforts.items())),
             "harness": None if prov.get("harness_dirty") else prov.get("harness")}
@@ -1592,13 +1592,15 @@ def compare(args):
     if note:
         print(note)
     out = Path(ledgers[-1]).parent
-    shas = {}
+    shas, unknown = {}, []
     for r in ctrl + cand:
         e = engine((r.get("cfg") or {}).get("argv"))
         if e:
             shas.setdefault(e, set()).add((r.get("prov") or {}).get("bin_sha256"))
+        else:
+            unknown.append(f"no instrument check for {r['name']} {r['t']}: the row records no binary")
     builds = sorted(shas)
-    missing = [w for e in builds for w in [instrument_missing(out, e, shas[e])] if w]
+    missing = unknown + [w for e in builds for w in [instrument_missing(out, e, shas[e])] if w]
     print("\n".join([f"no verdict: {w}" for w in missing] + [instrument_line(out, e) for e in builds
                                                              if not instrument_missing(out, e, shas[e])]))
     why = noise_refusal(ctrl + cand)

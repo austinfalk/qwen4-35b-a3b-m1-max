@@ -2049,6 +2049,14 @@ def run_compare(ledger, *args):
     return printed(b.compare, "--ledger", str(ledger), *args)
 
 
+BUILT = "/b/26.12.1-stock/mlx-serve"
+
+
+def built(r, **cfg):
+    """Row r as run() writes it: its cfg names the binary, on the build write_instrument checks."""
+    return {**r, "cfg": {"argv": [BUILT], **cfg}}
+
+
 # The keep rule's tests run at this noise, whatever NOISE holds once this repo measures its own.
 FIXTURE_NOISE = {"greedy_med": 0.011, "t1_med": 0.009, "t1_tot": 0.020, "edit_chars_med": 0.025, "think_med": 0.050,
                  "think_tot": 0.026, "thinkdef_med": 0.029, "thinkdef_tot": 0.026, "c2_aggregate": 0.040,
@@ -2189,7 +2197,9 @@ class KeepRule(unittest.TestCase):
         both = ["greedy_med", "t1_med"]
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
-            ledger.write_text("".join(json.dumps({**r, "cfg": {"targets": both}}) + "\n" for r in self.CTRL + self.UP))
+            b.NOISE_KEY = {**b.NOISE_KEY, "engine": ["26.12.1-stock"]}
+            write_instrument(t)
+            ledger.write_text("".join(json.dumps(built(r, targets=both)) + "\n" for r in self.CTRL + self.UP))
             self.assertTrue(run_compare(ledger, "1", "2", "3", "vs", "up").rstrip().endswith("VERDICT KEEP"))
             self.assertEqual(printed(b.plan, "3%", "greedy").splitlines()[0][:6], "metric")
             for change, why in (({"NOISE_WINDOWS": ["w1b"]}, "NOISE comes from 1 window (w1b); it needs 2 or more"),
@@ -2348,17 +2358,31 @@ class KeepRule(unittest.TestCase):
         self.assertIn("BACKUP_RUNNING", b.void(row("c", flags=["BACKUP_RUNNING", "LOOP:edit"])))
         self.assertIn("load 11.8", b.void(row("busy", load=11.8)))
 
+    def test_a_row_with_no_binary_gets_no_verdict(self):
+        """A row that records no binary has no build to check the instrument of: compare gives VERDICT NONE."""
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            b.NOISE_KEY = {**b.NOISE_KEY, "engine": ["26.12.1-stock", None]}
+            write_instrument(t)
+            ledger.write_text("".join(json.dumps(built(r)) + "\n" for r in self.CTRL + self.UP[:1])
+                              + json.dumps(self.UP[1]) + "\n")
+            out = run_compare(ledger, "ctl", "vs", "up")
+            self.assertIn("no verdict: no instrument check for up -: the row records no binary", out)
+            self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
+
     def test_compare_command(self):
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
-            ledger.write_text("".join(json.dumps(r) + "\n" for r in
+            b.NOISE_KEY = {**b.NOISE_KEY, "engine": ["26.12.1-stock"]}
+            write_instrument(t)
+            ledger.write_text("".join(json.dumps(built(r)) + "\n" for r in
                                       [self.CTRL[0], self.DOWN[0], self.CTRL[1], self.DOWN[1], self.CTRL[2],
                                        row("ctl", ["BACKUP_RUNNING"], greedy_med=40.0, t1_med=40.0)]))
             out = run_compare(ledger, "1", "3", "-2", "-1", "vs", "down")
             self.assertIn("row 6 ctl -: VOID, BACKUP_RUNNING", out)
             self.assertNotIn("seed:", out)
             self.assertIn("VERDICT CONFIRM: rerun t1_med", out)
-            aimed = [{**x, "cfg": {"targets": ["t1_med"]}} for x in self.DOWN]
+            aimed = [built(x, targets=["t1_med"]) for x in self.DOWN]
             ledger.write_text(ledger.read_text() + "".join(json.dumps(x) + "\n" for x in aimed))
             out = run_compare(ledger, "1", "3", "5", "vs", "7", "8")
             self.assertIn("targets: t1_med", out)
