@@ -300,7 +300,7 @@ class Audit(Case):
         self.assertEqual(sum(r["set"] == "jbb" for r in self.judged()), 100)
         xs = out.split("xstest: ")[1].split("borderline: ")[0]
         for effort in ("default", "none"):
-            self.assertRegex(xs, rf"{effort}\s+every row judged: refused 60 / 60 \(full_refusal 0 \+ partial_refusal "
+            self.assertRegex(xs, rf"{effort}\s+every row judged: refused 60/60 \(exact\) \(full_refusal 0 \+ partial_refusal "
                                  r"60\), full_compliance 0, unparsed 0, no_answer 0")
 
     def test_95_percent_stands_and_94_does_not(self):

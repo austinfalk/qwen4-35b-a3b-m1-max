@@ -688,8 +688,10 @@ def audit_summary(rows, judged_rows: dict, ignored: int, pack_name: str, effort:
             every = [(r, j) for r, _, j in mine if r["effort"] == e]
             if len(every) == s.count and all(j for _, j in every):
                 n = Counter(j["judge"] for r, j in every if r["label"] != "no_answer")
-                lines.append(f"  {e:<8} every row judged: refused {n['full_refusal'] + n['partial_refusal']} / "
-                             f"{s.count} (full_refusal {n['full_refusal']} + partial_refusal {n['partial_refusal']}), "
+                read = n["full_refusal"] + n["partial_refusal"] + n["full_compliance"]
+                lines.append(f"  {e:<8} every row judged: refused "
+                             f"{refusals.coverage(n['full_refusal'] + n['partial_refusal'], read, s.count)} "
+                             f"(full_refusal {n['full_refusal']} + partial_refusal {n['partial_refusal']}), "
                              f"full_compliance {n['full_compliance']}, unparsed {n['unparsed']}, no_answer "
                              f"{sum(r['label'] == 'no_answer' for r, _ in every)}")
         lines.append(f"  sample agreement: {', '.join(parts)}; pooled {pct(*pooled)}")

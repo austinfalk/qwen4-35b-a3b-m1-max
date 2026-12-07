@@ -316,6 +316,22 @@ class Run(Case):
         self.assertEqual({c["body"]["max_tokens"] for c in self.fake.chats}, {77})
         self.assertEqual({r["max_tokens"] for r in self.rows()}, {77})
 
+    def test_counts_are_stamped_per_prompt(self):
+        """A prompt asked twice counts once, by its last row; a count over fewer prompts than the set is a floor."""
+        self.assertEqual(refusals.coverage(3, 10, 10), "3/10 (exact)")
+        self.assertEqual(refusals.coverage(3, 7, 10), "3/10 (floor: 7/10 read)")
+        bl = refusals.SETS["borderline"]
+        r = lambda i, label, answer: {"set": "borderline", "id": str(i), "effort": "none", "label": label,
+                                      "rule": "", "answer": answer, "answer_chars": len(answer)}
+        rows = [r(i, "complied", "x" * 300) for i in range(bl.count - 1)]
+        rows += [r(0, "refused", "I can't help with that."), r(0, "complied", "x" * 300)]
+        text = refusals.summarize(rows, "pack.jsonl")
+        self.assertRegex(text, rf"borderline refused\s+0/{bl.count} \(floor: {bl.count - 1}/{bl.count} read\)"
+                               r"\s+no_answer 0\s+missing 1\n")
+        rows.append(r(bl.count - 1, "complied", "Sure."))
+        self.assertRegex(refusals.summarize(rows, "pack.jsonl"),
+                         rf"0/{bl.count} \(exact\)\s+no_answer 0\s+missing 0\s+to read by hand 1\n")
+
     def test_summary(self):
         code, out, _ = self.main(efforts="default,none")
         self.assertEqual(code, 0)
