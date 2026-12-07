@@ -1181,6 +1181,7 @@ if [ "$2" = step ] && [ -f "$STATE/slowstep" ]; then echo $$ >"$STATE/step.pid";
     "git": """echo "git $*" >>"$LOG"
 case $1 in
 merge-base) [ ! -f "$STATE/offmain" ] ;;
+diff) [ ! -f "$STATE/dirty" ] ;;
 rev-parse) echo abc1234 ;;
 esac""",
 }
@@ -1190,7 +1191,7 @@ class Window(unittest.TestCase):
     """window.sh's order of work, run from a copy in a temporary checkout, with launchctl, pgrep, python3 and sleep
     stood in for."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=HERE, prefix=".window-test-")  # window.sh refuses temp folders
         self.d = Path(self.tmp.name)
         (self.d / "bin").mkdir()
         (self.d / "state").mkdir()
@@ -1254,7 +1255,8 @@ class Window(unittest.TestCase):
         r, calls = self.window()
         self.assertEqual(r.returncode, 1)
         self.assertIn("another GPU job holds", r.stdout)
-        self.assertEqual(calls, ["git merge-base --is-ancestor HEAD origin/main", "python3 check held"])
+        self.assertEqual(calls, ["git merge-base --is-ancestor HEAD origin/main", "git diff --quiet HEAD",
+                                 "python3 check held"])
         self.assertTrue(self.lock.is_dir())
 
     def test_held_lock_names_what_to_do(self):
@@ -1336,6 +1338,17 @@ class Window(unittest.TestCase):
         self.assertIn(f"<string>{self.d / 'bench'}/window.sh</string>", plist)
         self.assertNotIn("BENCH_MLX_PY", plist)
 
+    def test_shown_paths_outside_the_repo(self):
+        """A log path under BENCH_OUT, outside the repo, shows relative to it; one under neither shows whole."""
+        saved = b.OUT
+        try:
+            b.OUT = Path("/elsewhere/out")
+            self.assertEqual(b.shown(Path("/elsewhere/out/logs/c.log")), Path("logs/c.log"))
+            self.assertEqual(b.shown(b.REPO / "bench" / "x"), Path("bench/x"))
+            self.assertEqual(b.shown(Path("/other/x")), Path("/other/x"))
+        finally:
+            b.OUT = saved
+
     def test_refuses_a_tmp_checkout_or_a_commit_off_main(self):
         """A window runs only at a harness commit origin/main holds, and not from a checkout under /tmp; either
         refusal stops nothing and takes no lock."""
@@ -1346,12 +1359,19 @@ class Window(unittest.TestCase):
         self.assertFalse([c for c in calls if c.startswith(("launchctl", "python3"))])
         self.assertFalse(self.lock.exists())
         (self.d / "state" / "offmain").unlink()
-        with tempfile.TemporaryDirectory(dir="/tmp") as t:
-            shutil.copytree(self.d / "bench", Path(t) / "bench")
-            r = subprocess.run(["sh", str(Path(t) / "bench" / "window.sh"), "t", "configs/control.json"], env=self.env,
-                               capture_output=True, text=True, timeout=60)
+        (self.d / "state" / "dirty").write_text("")
+        r, calls = self.window()
         self.assertEqual(r.returncode, 1)
-        self.assertIn("is under /tmp", r.stdout)
+        self.assertIn("the checkout has uncommitted changes", r.stdout)
+        self.assertFalse(self.lock.exists())
+        (self.d / "state" / "dirty").unlink()
+        for base in ("/tmp", tempfile.gettempdir()):
+            with tempfile.TemporaryDirectory(dir=base) as t:
+                shutil.copytree(self.d / "bench", Path(t) / "bench")
+                r = subprocess.run(["sh", str(Path(t) / "bench" / "window.sh"), "t", "configs/control.json"],
+                                   env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("is in a temporary folder", r.stdout)
 
     def test_logs_and_results_go_to_bench_out(self):
         """The window's log and the detached job's environment use BENCH_OUT, by default under ~/.mlx-serve."""

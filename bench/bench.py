@@ -12,7 +12,7 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
-                                          tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
+                                          tests/inkling2_kld.py, into BENCH_OUT/kld/NAME.short.json and NAME.long.json
   python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
                                           one session of ~64K and then ~128K tokens, less to fit the server's context
@@ -329,6 +329,16 @@ def load(cfgpath):
            if v is not None}  # null removes a variable the base sets
     cfg["argv"], cfg["env_all"] = cmd, env
     return cfg
+
+
+def shown(path):
+    """A path as a log shows it: under the results folder or the repo when it is, else in full."""
+    for base in (OUT, REPO):
+        try:
+            return Path(path).relative_to(base)
+        except ValueError:
+            pass
+    return Path(path)
 
 
 def flag(cfg, name):
@@ -655,7 +665,7 @@ def serve(cfg):
         raise
     try:  # whatever ends the wait, a failed check or an error, no server is left running
         TOK = Tok(flag(cfg, "--model"))
-        return until_ready(cfg, p, t0, logpath.relative_to(REPO))
+        return until_ready(cfg, p, t0, shown(logpath))
     except BaseException:
         stop()
         raise
@@ -1763,7 +1773,7 @@ def gate_step(cfg, path, fns):
     summary = gate_summary(rows)
     for _, _, line in summary:
         print(line, flush=True)
-    log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
+    log("GATES_DONE", cfg["name"], "->", shown(path))
     if not summary or not all(ok for _, ok, _ in summary):
         sys.exit(f"{cfg['name']}: a gate failed" if summary else f"{cfg['name']}: no gate gave a verdict")
 
@@ -1895,7 +1905,7 @@ def kld(cfg):
         kld_collect(long, KLD_LONG)
     finally:
         stop()
-    log(cfg["name"], f"kld: out/kld/{cfg['name']}.short.json and .long.json; score them with bench.py kldcompare REF "
+    log(cfg["name"], f"kld: {OUT}/kld/{cfg['name']}.short.json and .long.json; score them with bench.py kldcompare REF "
         f"{cfg['name']}")
 
 
@@ -2075,7 +2085,7 @@ def kvmem(cfg):
 # ---------------------------------------------------------------- the GPU's own peaks
 
 def probe():
-    """This GPU's FP16 matmul peak and read bandwidth, from bench/probe.py in MLX_PY: one row in out/probe.jsonl.
+    """This GPU's FP16 matmul peak and read bandwidth, from bench/probe.py in MLX_PY: one row in BENCH_OUT/probe.jsonl.
     It runs under the GPU lock, a window's or its own freed when it ends, and never beside a running mlx-serve."""
     if not env_state()["ac"]:
         sys.exit("on battery; refusing")

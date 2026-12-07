@@ -34,14 +34,19 @@ caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
 export BENCH_OUT="${BENCH_OUT:-$HOME/.mlx-serve/bench/qwen4}"
+tmp=${TMPDIR:-/tmp}
 case $H in
-/tmp/* | /private/tmp/*)
-	echo "window not started: $H is under /tmp; run it from a checkout that stays"
+/tmp/* | /private/tmp/* | /var/folders/* | /private/var/folders/* | "${tmp%/}"/*)
+	echo "window not started: $H is in a temporary folder; run it from a checkout that stays"
 	exit 1
 	;;
 esac
 if ! git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
 	echo "window not started: the harness commit $(git rev-parse --short HEAD 2>/dev/null) is not on origin/main; merge it, or git fetch"
+	exit 1
+fi
+if ! git diff --quiet HEAD 2>/dev/null; then
+	echo "window not started: the checkout has uncommitted changes, so its rows would name a commit that did not run; commit or stash them"
 	exit 1
 fi
 mkdir -p "$BENCH_OUT/logs"
