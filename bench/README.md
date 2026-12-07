@@ -214,6 +214,13 @@ none): the tok/s or mechanism metrics the change is for.
   `NEUTRAL` (neither). While `NOISE_PROVISIONAL` is set, every verdict
   reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
   rejected on another model's noise.
+- Arms that generated **different text** get no verdict: `DIFFERENT TEXT`
+  and the workloads that differ. For each workload, the arms' medians over
+  every request of the reasoning's characters, and of the tokens generated,
+  must lie within `TEXT_BAR` of each other (a ratio, 1.25 to 12.5 by
+  workload), and an arm that does not reason never meets one that does.
+  Each bar is 1.25 times the widest such ratio between arms of 2 or 3 runs
+  of one setup in this repo's ledger and Inkling 2 Mini's.
 
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b

@@ -1262,6 +1262,32 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
+# Arms that generated different text time different work, so compare gives no verdict on them. For each workload,
+# the bar on the larger over the smaller of the arms' medians, over every request, of the reasoning's characters and
+# of the tokens generated. Each is 1.25 times the largest such ratio between two arms of 2 or 3 runs of one name,
+# build and harness commit, in this repo's ledger and the sibling Inkling 2 Mini repo's on 2026-12-06 (21 and 219
+# rows), and at least 1.25. A median of 0 against one above it always differs: no A/A pair showed one.
+TEXT_BAR = {"greedy": (1.7, 1.25), "t1": (2.2, 1.25), "edit": (12.5, 2.2), "think": (2.1, 1.25),
+            "thinkdef": (2.6, 1.6)}
+
+
+def text_differs(ctrl, cand):
+    """Where the arms' text differs past TEXT_BAR: one line a workload and measure, empty when none does."""
+    out = []
+    for w, bars in TEXT_BAR.items():
+        for field, bar in zip(("reasoning_chars", "n"), bars):
+            a, b = ([q[field] for r in arm for q in r.get(w) or [] if field in q] for arm in (ctrl, cand))
+            if not a or not b:
+                continue
+            ma, mb = statistics.median(a), statistics.median(b)
+            lo, hi = sorted((ma, mb))
+            ratio = hi / lo if lo else (math.inf if hi else 1.0)
+            if ratio > bar:
+                how = f"{ratio:.2f}x" if lo else "one is 0"
+                out.append(f"{w} {field}: candidate median {mb:g}, control {ma:g}, {how}, over its {bar}x bar")
+    return out
+
+
 def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
     verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
@@ -1273,7 +1299,8 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     more than one other metric shows one. A lone weak loss on another metric asks for a rerun instead.
 
     Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
-    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL."""
+    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL. Arms
+    whose text differs past TEXT_BAR get DIFFERENT TEXT instead."""
     rng = random.Random(0)
     lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
@@ -1335,6 +1362,10 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         verdict = "KEEP" if gains else "NEUTRAL"
     if NOISE_PROVISIONAL:
         verdict = f"PROVISIONAL (would be {verdict}): {NOISE_BANNER}"
+    differs = text_differs(ctrl, cand)
+    if differs:
+        lines += [f"different text: {d}" for d in differs]
+        verdict = "DIFFERENT TEXT: the arms generated different text, so their speeds time different work"
     return lines, verdict
 
 
