@@ -1949,8 +1949,8 @@ class KeepRule(unittest.TestCase):
         for cand, why in (([{**r, "greedy": req(0)} for r in self.UP], "greedy reasoning_chars: candidate median 0, "
                                                                           "control 1000, one is 0, over its 1.7x bar"),
                           ([{**r, "greedy": req(1701)} for r in self.UP], "1.701x, over its 1.7x bar"),
-                          ([{**r, "greedy": req(1000, n=300)} for r in self.UP], "greedy n: candidate median 300, "
-                                                                                 "control 384, 1.280x, over its 1.25x bar")):
+                          ([{**r, "greedy": req(1000, n=290)} for r in self.UP], "greedy n: candidate median 290, "
+                                                                                 "control 384, 1.324x, over its 1.3x bar")):
             lines, verdict = b.keep_rule(ctrl, cand, both)
             self.assertTrue(verdict.startswith("DIFFERENT TEXT"), verdict)
             self.assertNotIn("KEEP", verdict)

@@ -1265,13 +1265,14 @@ def void(row):
 # Arms that generated different text time different work, so compare gives no verdict on them. For each workload,
 # the bar on the larger over the smaller of the arms' medians, over every request, of the reasoning's characters and
 # of the tokens generated. Each is 1.25 times the largest such ratio between two arms of 2 or 3 runs of one name,
-# build and harness commit, in this repo's ledger and the sibling Inkling 2 Mini repo's on 2026-12-06 (21 and 219
-# rows), and at least 1.25. A median of 0 against one above it always differs: no A/A pair showed one.
-TEXT_BAR = {"greedy": (1.7, 1.25), "t1": (2.2, 1.25), "edit": (12.5, 2.2), "think": (2.1, 1.25),
-            "thinkdef": (2.6, 1.6)}
-# The same for an arm of one run, from pairs of single runs, which spread wider: Inkling r4's two runs (ledger rows 150
-# and 154) read 2.64x on thinkdef's reasoning, and one control pair 14.9x on the edits'.
-TEXT_BAR_ONE = {"greedy": (1.75, 1.3), "t1": (2.6, 1.5), "edit": (18.7, 2.5), "think": (2.5, 1.25),
+# build and harness commit, void rows left out, in this repo's ledger and the sibling Inkling 2 Mini repo's on
+# 2026-12-06 (21 and 219 rows), rounded up to 0.05, and at least 1.25. The widest: edit reasoning 3.06x (Inkling's
+# control), thinkdef reasoning 2.07x (r4), t1 reasoning 1.78x. A median of 0 against one above it always differs: no
+# A/A pair showed one.
+TEXT_BAR = {"greedy": (1.7, 1.3), "t1": (2.25, 1.3), "edit": (3.85, 2.2), "think": (2.1, 1.3), "thinkdef": (2.6, 1.6)}
+# The same for an arm of one run, from pairs of single runs, which spread wider: edit reasoning 4.98x (Inkling's
+# control), thinkdef reasoning 2.64x (r4's ledger rows 150 and 154).
+TEXT_BAR_ONE = {"greedy": (1.75, 1.35), "t1": (2.6, 1.5), "edit": (6.25, 2.5), "think": (2.5, 1.3),
                 "thinkdef": (3.3, 1.75)}
 
 
