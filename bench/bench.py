@@ -2,7 +2,7 @@
 """Measure a Qwen4-35B-A3B setup on mlx-serve on this Mac: speed and the gates. Client-timed, standard library
 only. Run it inside bench/window.sh, which stops any production server first and holds the GPU lock.
 
-  python3 bench/bench.py run CONFIG       speed workloads; one line in out/ledger.jsonl
+  python3 bench/bench.py run CONFIG       speed workloads; one line in BENCH_OUT/ledger.jsonl
   python3 bench/bench.py warm CONFIG      the same panel, unscored: no ledger row
   python3 bench/bench.py gates CONFIG     follow-ups, OpenCode-shaped follow-ups, long sessions, needles,
                                           odd characters in sampled answers; a PASS or FAIL line for each gate
@@ -12,7 +12,7 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py refuse CONFIG    twelve borderline requests; how many the pack declines
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
-                                          tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
+                                          tests/inkling2_kld.py, into BENCH_OUT/kld/NAME.short.json and NAME.long.json
   python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
                                           one session of ~64K and then ~128K tokens, less to fit the server's context
@@ -20,7 +20,7 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...   the keep rule; rows by line
                                           number (negative from the end) or name; --ledger switches the ledger
   python3 bench/bench.py plan EFFECT [WORKLOAD...]   runs an arm that resolve EFFECT (such as 3%), from NOISE
-  python3 bench/bench.py noise [--ledger FILE] ROW...  each metric's noise across rows of one setup
+  python3 bench/bench.py noise [--ledger FILE] [--window NAME] ROW...  each metric's noise, pooled over setups
   python3 bench/bench.py check [--from DIR] STEP...   validate a window's steps; print them resolved, with a
                                           warm-up first when a speed run would be the first scored step
   python3 bench/bench.py step STEP | serve CONFIG | stop | show
@@ -38,11 +38,11 @@ import hashlib, http.client, json, math, os, random, re, runpy, signal, socket, 
 import sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
-from corpus import KLD_FILES
+from corpus import BENCH_OUT, KLD_FILES
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUT = HERE / "out"
+OUT = BENCH_OUT  # outside the checkouts: ~/.mlx-serve/bench/qwen4 unless BENCH_OUT names another
 KEYFILE = Path("~/.config/llm-server/api-key").expanduser()
 BASE_CONFIG = HERE / "configs" / "base.json"
 # The tokenizer's environment: `tokenizers` alone, from bench/requirements.txt (bench/README.md makes it).
@@ -80,6 +80,10 @@ EDIT_COMMIT = "5c73812be0531615acb3440dafec2c2b264ce83b"
 # and "off" included, is `high`, and so is no effort, since Qwen4 thinks by default. chat() sends only these words,
 # or nothing, so a word that would silently become `high` fails instead.
 EFFORTS = ("none", "low", "high", "xhigh")
+# The effort each speed workload sends, None for none at all (the server's default, the template's `high`). A row
+# records it, and NOISE's key holds it, so a noise table measured on one panel judges no other.
+PANEL_EFFORTS = {"greedy": "none", "t1": "none", "edit": "none", "think": "low", "thinkdef": None, "conc": "none",
+                 "prefill": None, "follow": "none", "depth": "none"}
 THINK = ["Write a Python function that parses an ISO 8601 duration like P3DT4H5M into seconds, with tests.",
          "Write a POSIX sh function that retries a command up to N times with exponential backoff, and explain it.",
          "Implement a thread-safe bounded queue in Go with Put, Get and a Close method, and explain the locking."]
@@ -335,6 +339,16 @@ def load(cfgpath):
            if v is not None}  # null removes a variable the base sets
     cfg["argv"], cfg["env_all"] = cmd, env
     return cfg
+
+
+def shown(path):
+    """A path as a log shows it: under the results folder or the repo when it is, else in full."""
+    for base in (OUT, REPO):
+        try:
+            return Path(path).relative_to(base)
+        except ValueError:
+            pass
+    return Path(path)
 
 
 def flag(cfg, name):
@@ -661,7 +675,7 @@ def serve(cfg):
         raise
     try:  # whatever ends the wait, a failed check or an error, no server is left running
         TOK = Tok(flag(cfg, "--model"))
-        return until_ready(cfg, p, t0, logpath.relative_to(REPO))
+        return until_ready(cfg, p, t0, shown(logpath))
     except BaseException:
         stop()
         raise
@@ -1032,7 +1046,8 @@ def run(cfg, scored=True):
         sys.exit("on battery; refusing")
     started = time.time()
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
-           "env0": e0, "flags": [], "prov": provenance(cfg), "server_env": server_env(cfg)}
+           "env0": e0, "flags": [], "prov": provenance(cfg), "server_env": server_env(cfg),
+           "panel_effort": PANEL_EFFORTS, "window": os.environ.get("BENCH_WINDOW")}
     with Sampler(cfg.get("sampler", True)) as mem:
         boot = serve(cfg)
         res["startup_s"] = boot["ready_s"]
@@ -1073,9 +1088,9 @@ def run(cfg, scored=True):
 
         p = [[{"role": "user", "content": q}] for q in GREEDY]
         if "greedy" in wl:  # thinking off, greedy: the decode number
-            batch("greedy", [(m, 384, {"temperature": 0, "effort": "none"}, None) for m in p])
+            batch("greedy", [(m, 384, {"temperature": 0, "effort": PANEL_EFFORTS["greedy"]}, None) for m in p])
         if "t1" in wl:  # thinking off, the model's own sampling
-            batch("t1", [(m, 384, {"effort": "none"}, None) for m in p])
+            batch("t1", [(m, 384, {"effort": PANEL_EFFORTS["t1"]}, None) for m in p])
         if "edit" in wl:  # whole-file edits: where copied spans draft
             edits = []
             for path, old, new in EDITS:
@@ -1083,19 +1098,22 @@ def run(cfg, scored=True):
                 want = src.replace(old, new)
                 msg = (f"Here is {path}:\n\n```sh\n{src}```\n\nRename every `{old}` to `{new}`, change nothing else, "
                        "and reply with the complete updated file in one sh code block and no other text.")
-                edits.append(([{"role": "user", "content": msg}], 12288, {"effort": "none", "temperature": 0},
-                              lambda r, w=want: edit_ok(r["text"], w)))
+                edits.append(([{"role": "user", "content": msg}], 12288,
+                              {"effort": PANEL_EFFORTS["edit"], "temperature": 0}, lambda r, w=want: edit_ok(r["text"], w)))
             batch("edit", edits)
         if "think" in wl:
-            batch("think", [([{"role": "user", "content": q}], 1024, {"effort": "low"}, None) for q in THINK])
+            batch("think", [([{"role": "user", "content": q}], 1024, {"effort": PANEL_EFFORTS["think"]}, None)
+                           for q in THINK])
         if "thinkdef" in wl:  # the server's default effort and sampling: what an OpenCode turn gets
-            batch("thinkdef", [([{"role": "user", "content": q}], 2048, {}, None) for q in THINKDEF])
+            batch("thinkdef", [([{"role": "user", "content": q}], 2048, {"effort": PANEL_EFFORTS["thinkdef"]}, None)
+                              for q in THINKDEF])
         if "conc" in wl:
             for n in cfg.get("conc", [2, 4]):
                 outs = [None] * n
 
                 def worker(i):
-                    outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0, effort="none")
+                    outs[i] = chat([{"role": "user", "content": GREEDY[i % 6]}], 384, temperature=0,
+                                   effort=PANEL_EFFORTS["conc"])
                 t0 = time.monotonic()
                 ths = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
                 [x.start() for x in ths]; [x.join() for x in ths]
@@ -1107,16 +1125,16 @@ def run(cfg, scored=True):
             for k, chars in PREFILL_CHARS.items():
                 v = []
                 for _ in range(2):
-                    r = chat([{"role": "user", "content": prefill_prompt(chars)}], 1)
+                    r = chat([{"role": "user", "content": prefill_prompt(chars)}], 1, effort=PANEL_EFFORTS["prefill"])
                     v.append(r["prompt_tokens"] / r["ttft"]); res[f"{k}_tokens"] = r["prompt_tokens"]
                 res[f"{k}_med"] = round(statistics.median(v), 1)
             log(name, "prefill", res["p3k_med"], res["p10k_med"], res["p30k_med"])
         if "follow" in wl:
             for k, chars in PREFILL_CHARS.items():
                 msgs = [{"role": "user", "content": prefill_prompt(chars)}]
-                r = chat(msgs, 64, effort="none")
+                r = chat(msgs, 64, effort=PANEL_EFFORTS["follow"])
                 msgs += [{"role": "assistant", "content": r["text"]}, {"role": "user", "content": "And which one installs it?"}]
-                r = chat(msgs, 1, effort="none")
+                r = chat(msgs, 1, effort=PANEL_EFFORTS["follow"])
                 res[f"follow_{k}_s"] = round(r["ttft"], 2); res[f"follow_{k}_cached"] = r["cached"]
             log(name, "follow", res["follow_p3k_s"], res["follow_p10k_s"], res["follow_p30k_s"])
         if "depth" in wl:  # decode behind a long context
@@ -1124,7 +1142,7 @@ def run(cfg, scored=True):
             for n, target in enumerate(cfg.get("depths", [32000, 64000])):
                 body = corpus()[n * 11:][:int(target * 3.1)]
                 msgs = [{"role": "user", "content": fresh(body + "\n\nWrite a detailed 400-word summary of the text above.")}]
-                r = chat(msgs, 300, temperature=0, effort="none")
+                r = chat(msgs, 300, temperature=0, effort=PANEL_EFFORTS["depth"])
                 res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1), "cached": r["cached"],
                                      "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
                 log(name, "depth", res["depth"][-1])
@@ -1186,11 +1204,17 @@ METRICS = [("greedy_med", True), ("t1_med", True), ("t1_tot", True), ("edit_char
            ("drafted_per_round", True), ("copy_per_round", True)]
 TARGETS = [m for m, _ in METRICS if m not in INFO_ONLY]  # what a config may name in `targets`
 # Each metric's run-to-run noise: its standard deviation over its mean across runs of one setup, from `bench.py noise`
-# over this repo's control runs (NOISE_SOURCE). While NOISE_PROVISIONAL, compare's verdict reads PROVISIONAL and plan
-# says so: no change is kept or rejected on it.
-NOISE_PROVISIONAL = False
-NOISE_SOURCE = ("6 control runs of window w1b on 2026-12-05, stock 26.12.1, the original pack, while a 112 GB download "
-                "ran beside them")
+# over this repo's control runs (NOISE_SOURCE). It holds for the series it was measured on, NOISE_KEY: compare gives
+# no verdict on a row outside it, nor while NOISE comes from fewer than NOISE_MIN_WINDOWS windows or NOISE_CONFOUND
+# names something that ran beside its runs.
+NOISE_SOURCE = "6 control runs of window w1b on 2026-12-05, stock 26.12.1, the original pack"
+NOISE_KEY = {"model": ["Qwen4-35B-A3B-8bit"], "engine": ["26.12.1-stock"],
+             "effort": ["conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low "
+                        "thinkdef=default"],
+             "harness": ["b3b56a8f60f3", "56c32cc13ae6"]}  # #12's branch commit, which w1b ran, and #12 on main
+NOISE_WINDOWS = ["w1b"]
+NOISE_MIN_WINDOWS = 2
+NOISE_CONFOUND = "a 112 GB download ran beside its runs"
 NOISE = {"greedy_med": 0.007, "t1_med": 0.014, "t1_tot": 0.01, "edit_chars_med": 0.012, "think_med": 0.02,
          "think_tot": 0.014, "thinkdef_med": 0.008, "thinkdef_tot": 0.009, "c2_aggregate": 0.005,
          "c4_aggregate": 0.005, "p3k_med": 0.013, "p10k_med": 0.005, "p30k_med": 0.003, "follow_p3k_s": 0.027,
@@ -1234,14 +1258,33 @@ def scores(row):
     return s
 
 
+def setup(row):
+    """What runs of one setup share: the server's command and environment, and the panel's efforts. Not the harness
+    commit, which changes with every merge: runs of one setup in two windows pool, so the drift between the windows
+    stays in the noise."""
+    cfg, k = row.get("cfg") or {}, series(row)
+    return json.dumps([cfg.get("argv"), cfg.get("env"), k["effort"]])
+
+
 def noise_of(rows):
-    """Each metric's standard deviation over its mean across rows of one setup, with its count: NOISE's source."""
-    vals = {}
-    for s in map(scores, rows):
-        for m, v in s.items():
-            vals.setdefault(m, []).append(v)
-    return {m: (round(statistics.stdev(v) / statistics.mean(v), 3), len(v)) for m, v in vals.items()
-            if len(v) > 2 and statistics.mean(v)}
+    """Each metric's standard deviation over its mean across runs of one setup, pooled over the setups among rows (the
+    same server command, environment and efforts), with its count of runs: NOISE's source. A metric needs
+    three runs."""
+    setups = {}
+    for r in rows:
+        setups.setdefault(setup(r), []).append(scores(r))
+    pooled = {}  # metric: [sum of (n - 1) cv^2, sum of n - 1, n]
+    for runs in setups.values():
+        vals = {}
+        for s in runs:
+            for m, v in s.items():
+                vals.setdefault(m, []).append(v)
+        for m, v in vals.items():
+            if len(v) > 1 and statistics.mean(v):
+                p = pooled.setdefault(m, [0.0, 0, 0])
+                p[0] += (len(v) - 1) * (statistics.stdev(v) / statistics.mean(v)) ** 2
+                p[1], p[2] = p[1] + len(v) - 1, p[2] + len(v)
+    return {m: (round(math.sqrt(a / df), 3), n) for m, (a, df, n) in pooled.items() if n > 2}
 
 
 def mde(m, n1, n2):
@@ -1308,6 +1351,37 @@ def void(row):
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
+# Arms that generated different text time different work, so compare gives no verdict on them. For each workload,
+# the bar on the larger over the smaller of the arms' medians, over every request, of the reasoning's characters and
+# of the tokens generated. Each is 1.25 times the largest such ratio between two arms of 2 or 3 runs of one name,
+# build and harness commit, void rows left out, in this repo's ledger and the sibling Inkling 2 Mini repo's on
+# 2026-12-06 (21 and 219 rows), rounded up to 0.05, and at least 1.25. The widest: edit reasoning 3.06x (Inkling's
+# control), thinkdef reasoning 2.07x (r4), t1 reasoning 1.78x. A median of 0 against one above it always differs: no
+# A/A pair showed one.
+TEXT_BAR = {"greedy": (1.7, 1.3), "t1": (2.25, 1.3), "edit": (3.85, 2.2), "think": (2.1, 1.3), "thinkdef": (2.6, 1.6)}
+# The same for an arm of one run, from pairs of single runs, which spread wider: edit reasoning 4.98x (Inkling's
+# control), thinkdef reasoning 2.64x (r4's ledger rows 150 and 154).
+TEXT_BAR_ONE = {"greedy": (1.75, 1.35), "t1": (2.6, 1.5), "edit": (6.25, 2.5), "think": (2.5, 1.3),
+                "thinkdef": (3.3, 1.75)}
+
+
+def text_differs(ctrl, cand):
+    """Where the arms' text differs past TEXT_BAR: one line a workload and measure, empty when none does."""
+    out = []
+    for w, bars in (TEXT_BAR_ONE if min(len(ctrl), len(cand)) < 2 else TEXT_BAR).items():
+        for field, bar in zip(("reasoning_chars", "n"), bars):
+            a, b = ([q[field] for r in arm for q in r.get(w) or [] if field in q] for arm in (ctrl, cand))
+            if not a or not b:
+                continue
+            ma, mb = statistics.median(a), statistics.median(b)
+            lo, hi = sorted((ma, mb))
+            ratio = hi / lo if lo else (math.inf if hi else 1.0)
+            if ratio > bar:
+                how = f"{ratio:.3f}x" if lo else "one is 0"
+                out.append(f"{w} {field}: candidate median {mb:g}, control {ma:g}, {how}, over its {bar:g}x bar")
+    return out
+
+
 def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     """The keep rule (bench/README.md, "The method") on two arms of ledger rows: one line a metric, and the
     verdict. MDE is the smallest change the runs resolve, Z * noise * sqrt(1/n1 + 1/n2). The interval is the
@@ -1319,7 +1393,8 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
     more than one other metric shows one. A lone weak loss on another metric asks for a rerun instead.
 
     Verdicts: KEEP (a gain, no loss), TRADE (both: ships only as an accepted trade written before the PR),
-    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL."""
+    REJECT (a loss, no gain), CONFIRM (a lone weak loss: rerun that workload with the runs named) or NEUTRAL. Arms
+    whose text differs past TEXT_BAR get DIFFERENT TEXT instead."""
     rng = random.Random(0)
     lines, gains, shown = [], [], []  # shown: (metric, loss, strong) for each tok/s metric that shows a loss
     a, b = [scores(r) for r in ctrl], [scores(r) for r in cand]
@@ -1379,8 +1454,10 @@ def keep_rule(ctrl, cand, targets=(), effect=EFFECT):
         verdict = f"CONFIRM: rerun {m} with {need} runs an arm, for its {loss:.1%} loss"
     else:
         verdict = "KEEP" if gains else "NEUTRAL"
-    if NOISE_PROVISIONAL:
-        verdict = f"PROVISIONAL (would be {verdict}): {NOISE_BANNER}"
+    differs = text_differs(ctrl, cand)
+    if differs:
+        lines += [f"different text: {d}" for d in differs]
+        verdict = "DIFFERENT TEXT: the arms generated different text, so their speeds time different work"
     return lines, verdict
 
 
@@ -1392,13 +1469,17 @@ def parse_effect(s):
 
 def select(args):
     """Ledger rows for each arm of args, which `vs` splits. A row is a line number (negative from the end: -1 is
-    the last) or a name (every row of that name). `--ledger FILE` reads the selections after it from FILE. Prints
-    each row, and leaves out a void one. Returns the arms and the ledgers read."""
-    arms, ledger, read, i = [[]], LEDGER, {}, 0
+    the last) or a name (every row of that name). `--ledger FILE` reads the selections after it from FILE, and
+    `--window NAME` names the window of those that do not record one. Prints each row, and leaves out a void one.
+    Returns the arms and the ledgers read."""
+    arms, ledger, read, window, i = [[]], LEDGER, {}, None, 0
     while i < len(args):
         s, i = args[i], i + 1
         if s == "--ledger":
             ledger, i = Path(args[i]), i + 1
+            continue
+        if s == "--window":
+            window, i = args[i], i + 1
             continue
         if s == "vs":
             arms.append([])
@@ -1418,7 +1499,7 @@ def select(args):
             why = void(r)
             print(f"row {n} {r['name']} {r['t']}" + (f": VOID, {why}" if why else ""))
             if not why:
-                arms[-1].append(r)
+                arms[-1].append({**r, "window": r.get("window") or window})
     return arms, list(read) or [ledger]
 
 
@@ -1438,6 +1519,57 @@ def seed_note(dirs):
 USAGE_COMPARE = "usage: bench.py compare [--effect 3%] [--ledger FILE] CTRL... vs CAND...  (line numbers, -1 the last, or names)"
 
 
+# The panel's efforts before rows recorded them: unchanged from the harness's first commit to the one that added the field.
+EFFORTS_BEFORE = {"greedy": "none", "t1": "none", "edit": "none", "think": "low", "thinkdef": None, "conc": "none",
+                  "prefill": None, "follow": "none", "depth": "none"}
+
+
+def series(row):
+    """What a row's noise depends on, as NOISE_KEY names it: the pack's folder, the binary's, the panel's efforts and
+    the harness commit. A row from a tree with uncommitted changes has no commit to name. The sibling Inkling harness
+    records one effort for the panel, a string."""
+    argv = (row.get("cfg") or {}).get("argv") or []
+    model = Path(argv[argv.index("--model") + 1]).name if "--model" in argv[:-1] else None
+    efforts = row.get("panel_effort", EFFORTS_BEFORE)
+    prov = row.get("prov") or {}
+    return {"model": model, "engine": Path(argv[0]).parent.name if argv else None,
+            "effort": f"panel={efforts}" if isinstance(efforts, str) else
+            " ".join(f"{w}={e or 'default'}" for w, e in sorted(efforts.items())),
+            "harness": None if prov.get("harness_dirty") else prov.get("harness")}
+
+
+DESCENDS = {}
+
+
+def descends(commit, base):
+    """Whether harness commit descends from base (or is it) in this checkout's history."""
+    if (commit, base) not in DESCENDS:
+        DESCENDS[commit, base] = bool(commit) and subprocess.run(
+            ["git", "-C", str(REPO), "merge-base", "--is-ancestor", base, commit], capture_output=True).returncode == 0
+    return DESCENDS[commit, base]
+
+
+def in_series(k, v):
+    """Whether a row's series value v is inside NOISE_KEY[k]: the harness when it descends from a key commit, since a
+    merge that does not touch the panel keeps its noise; a merge that does must reset NOISE_KEY's harness."""
+    return v in NOISE_KEY[k] or k == "harness" and any(base and descends(v, base) for base in NOISE_KEY[k])
+
+
+def noise_refusal(rows):
+    """Why NOISE cannot judge these rows: a list, empty when it can."""
+    why = []
+    if len(NOISE_WINDOWS) < NOISE_MIN_WINDOWS:
+        why.append(f"NOISE comes from {len(NOISE_WINDOWS)} window ({', '.join(NOISE_WINDOWS)}); it needs "
+                   f"{NOISE_MIN_WINDOWS} or more")
+    if NOISE_CONFOUND:
+        why.append(f"NOISE is confounded: {NOISE_CONFOUND}")
+    for r in rows:
+        off = [f"{k} {v or 'unrecorded or uncommitted'}" for k, v in series(r).items() if not in_series(k, v)]
+        if off:
+            why.append(f"{r['name']} {r['t']} is outside NOISE's series: {', '.join(off)}")
+    return why
+
+
 def compare(args):
     effect = EFFECT
     if "--effect" in args:
@@ -1454,11 +1586,11 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
+    why = noise_refusal(ctrl + cand)
+    if why:
+        print("\n".join(f"no verdict: {w}" for w in why))
+        verdict = "NONE: NOISE does not describe these runs. Measure it over their series with `bench.py noise`"
     print("VERDICT", verdict)
-
-
-NOISE_BANNER = (f"the noise table is {NOISE_SOURCE}, so nothing is kept or rejected on it. Run `bench.py noise` over "
-                "this repo's control runs and replace NOISE")
 
 
 PLAN_PREFIX = {"conc": ("c2_", "c4_"), "prefill": ("p3k_", "p10k_", "p30k_")}
@@ -1469,8 +1601,8 @@ def plan(args):
     if not args:
         sys.exit("usage: bench.py plan EFFECT [WORKLOAD...]  (EFFECT such as 3%; WORKLOAD such as thinkdef or think_med)")
     effect, names = parse_effect(args[0]), args[1:] or [m for m in NOISE if m not in INFO_ONLY]
-    if NOISE_PROVISIONAL:
-        print(f"PROVISIONAL: {NOISE_BANNER}")
+    for w in noise_refusal([]):
+        print(f"compare will give no verdict: {w}")
     ms = []
     for w in names:
         got = [w] if w in NOISE else [m for m in NOISE if m.startswith(PLAN_PREFIX.get(w, (w + "_",)))]
@@ -1486,17 +1618,31 @@ def plan(args):
 
 
 def noise(args):
-    """Each metric's noise across the rows selected, as NOISE holds it."""
+    """Each metric's noise across the rows selected, as NOISE holds it, with the series and windows they come from.
+    The replacement lines print only for rows from NOISE_MIN_WINDOWS windows or more, each row's window known."""
     (rows,), _ = select(args)
-    bins = sorted({Path(r["cfg"]["argv"][0]).parent.name for r in rows if (r.get("cfg") or {}).get("argv")})
-    print(f"{len(rows)} rows; binaries: {', '.join(bins) or 'not recorded'}")
+    runs = [setup(r) for r in rows]
+    alone = [r for r, k in zip(rows, runs) if runs.count(k) < 2]
+    if alone:
+        print("left out, the only run of its setup: " + ", ".join(f"{r['name']} {r['t']}" for r in alone))
+    rows = [r for r in rows if r not in alone]
+    key = {k: sorted({series(r)[k] for r in rows}, key=str) for k in NOISE_KEY}
+    windows = sorted({r["window"] for r in rows if r["window"]})
+    print(f"{len(rows)} rows; windows: {', '.join(windows) or 'not recorded'}")
     got = noise_of(rows)
     for m, (cv, n) in got.items():
         print(f"{m:18} {cv:.3f}  n={n}")
-    if got:  # NOISE's replacement, once the rows are this repo's controls; a metric under 3 runs keeps no row
+    unnamed = [r for r in rows if not r["window"]]
+    if unnamed:
+        print(f"no replacement: {len(unnamed)} row(s) record no window; put --window NAME before them")
+    elif len(windows) < NOISE_MIN_WINDOWS:
+        print(f"no replacement: the rows come from {len(windows)} window; NOISE needs {NOISE_MIN_WINDOWS} or more")
+    elif got:  # a metric under 3 runs keeps no row
         print("NOISE = " + json.dumps({m: cv for m, (cv, _) in got.items()}))
-        print("Replace NOISE in bench/bench.py with that line, set NOISE_PROVISIONAL = False and NOISE_SOURCE to "
-              "the rows' window, and update the table in bench/README.md")
+        print("NOISE_KEY = " + json.dumps(key))
+        print("NOISE_WINDOWS = " + json.dumps(windows))
+        print("Replace those three in bench/bench.py, set NOISE_SOURCE to the rows, NOISE_CONFOUND to None unless "
+              "something ran beside them, and update the table in bench/README.md")
 
 
 # ---------------------------------------------------------------- gates
@@ -1809,7 +1955,7 @@ def gate_step(cfg, path, fns):
     summary = gate_summary(rows)
     for _, _, line in summary:
         print(line, flush=True)
-    log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
+    log("GATES_DONE", cfg["name"], "->", shown(path))
     if not summary or not all(ok for _, ok, _ in summary):
         sys.exit(f"{cfg['name']}: a gate failed" if summary else f"{cfg['name']}: no gate gave a verdict")
 
@@ -1941,7 +2087,7 @@ def kld(cfg):
         kld_collect(long, KLD_LONG)
     finally:
         stop()
-    log(cfg["name"], f"kld: out/kld/{cfg['name']}.short.json and .long.json; score them with bench.py kldcompare REF "
+    log(cfg["name"], f"kld: {OUT}/kld/{cfg['name']}.short.json and .long.json; score them with bench.py kldcompare REF "
         f"{cfg['name']}")
 
 
@@ -2121,7 +2267,7 @@ def kvmem(cfg):
 # ---------------------------------------------------------------- the GPU's own peaks
 
 def probe():
-    """This GPU's FP16 matmul peak and read bandwidth, from bench/probe.py in MLX_PY: one row in out/probe.jsonl.
+    """This GPU's FP16 matmul peak and read bandwidth, from bench/probe.py in MLX_PY: one row in BENCH_OUT/probe.jsonl.
     It runs under the GPU lock, a window's or its own freed when it ends, and never beside a running mlx-serve."""
     if not env_state()["ac"]:
         sys.exit("on battery; refusing")
@@ -2157,7 +2303,7 @@ def probe():
 
 def step(s):
     """Run one window step. Its config is checked first, so a typo fails before the server starts."""
-    resolved, errs = check_step(s, [Path.cwd(), HERE])
+    resolved, errs = check_step(s, [Path.cwd(), HERE, OUT])
     if errs:
         sys.exit("\n".join(errs))
     cmd, path, extra = parse_step(resolved)
@@ -2206,9 +2352,9 @@ def preflight(steps):
 
 def check(args):
     """Validate a window's steps before anything stops; print each resolved, one a line."""
-    dirs = [HERE]
+    dirs = [HERE, OUT]
     if args[:1] == ["--from"]:
-        dirs, args = [Path(args[1]), HERE], args[2:]
+        dirs, args = [Path(args[1]), HERE, OUT], args[2:]
     checked = [check_step(s, dirs) for s in args]
     errs = [e for _, es in checked for e in es] or ([] if args else ["no steps"])
     errs = errs or preflight([s for s, _ in checked])
@@ -2224,7 +2370,7 @@ def check(args):
 
 
 if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "stop":
         stop()
