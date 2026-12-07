@@ -18,6 +18,8 @@ METRICS = {"thinkdef_chars_med": ("chars/s", "thinkdef", lambda r, chars: r["thi
 METRICS.update({f"{k}_chars_s": ("chars/s", "prefill", lambda r, chars, k=k: r[f"{k}_med"] * chars[k] / r[f"{k}_tokens"])
                 for k in PREFILL})
 VOID = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING", "IO_BUSY", "GPU_FAULT"}
+# The workloads the Inkling harness sends its one recorded panel effort to (its AT_PANEL_EFFORT); the rest send none.
+STRING_EFFORT_WORKLOADS = ("greedy", "t1", "edit", "conc", "follow", "depth")
 MAX_LOAD1 = 4.0  # bench.py's void(): a row started above this load average is void too
 BUILD = "26.12.2"  # the mlx-serve release both models run: a binary's folder starts with it
 # The drift of one setup between windows: Inkling 2 Mini's c2 and c4 aggregates, about 3.7% (the Inkling repo's
@@ -65,15 +67,15 @@ def effort_of(row, workload):
     """The effort a ledger row's panel sent for a workload, `default` for none, or None when the row records none
     per workload."""
     e = row.get("panel_effort")
-    if isinstance(e, str):  # the Inkling harness records one effort for the panel's effort-sensitive workloads
-        return e
+    if isinstance(e, str):  # the Inkling harness records one effort, sent only to the workloads it names
+        return e if workload in STRING_EFFORT_WORKLOADS else "default"
     return (e.get(workload) or "default") if isinstance(e, dict) else None
 
 
 def void(row):
     """Why bench.py would void a row, or None: a void flag, or a start above MAX_LOAD1."""
     bad = sorted(VOID & set(row.get("flags", [])))
-    load = (row.get("env0") or {}).get("load1", 0)
+    load = (row.get("env0") or {}).get("load1") or 0
     return ", ".join(bad + ([f"started at load {load}"] if load > MAX_LOAD1 else [])) or None
 
 
@@ -104,6 +106,8 @@ def check(rows, ledgers, sources):
             continue
         try:
             claimed = float(c["value"])
+            if claimed != claimed or claimed in (float("inf"), float("-inf")):
+                raise ValueError
         except ValueError:
             fails.append(f"{where}: value {c['value']} is not a number")
             continue

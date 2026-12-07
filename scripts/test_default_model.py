@@ -94,7 +94,8 @@ class Check(unittest.TestCase):
     def test_review_cases(self):
         """A row with no window, or another window, matches no claimed window; a start above load 4 is void; a cell
         that is no number fails; the gap is the same whichever model is faster; a confirmation must rerun the best
-        config in another window; a dirty tree's rows fail; Inkling's one panel effort, a string, is checked."""
+        config in another window; a dirty tree's rows fail; Inkling's one panel effort, a string, counts only on the
+        workloads it is sent to; nan is no number; a load of null is none."""
         led = dict(LEDGERS, inkling=[{k: v for k, v in r.items() if k != "window"} for r in LEDGERS["inkling"]])
         self.assertTrue(any("0 ledger rows" in f for f in self.fails(BEST, led)))
         self.assertTrue(any("0 ledger rows" in f for f in self.fails([{**BEST[0], "window": "made-up"}, BEST[1]])))
@@ -111,7 +112,11 @@ class Check(unittest.TestCase):
         led = dict(LEDGERS, qwen4=[{**r, "prov": {"harness": "abc123def456", "harness_dirty": True}} for r in LEDGERS["qwen4"]])
         self.assertTrue(any("uncommitted changes" in f for f in self.fails(BEST, led)))
         led = dict(LEDGERS, inkling=[{**r, "panel_effort": "minimal"} for r in LEDGERS["inkling"]])
-        self.assertTrue(any("sent effort minimal" in f for f in self.fails(BEST, led)))
+        self.assertEqual(self.fails(BEST, led), [])  # Inkling sends its one effort to neither thinkdef nor prefill
+        self.assertEqual(cdm.effort_of({"panel_effort": "minimal"}, "greedy"), "minimal")
+        self.assertTrue(any("value nan is not a number" in f for f in self.fails([{**BEST[0], "value": "nan"}, BEST[1]])))
+        led = dict(LEDGERS, inkling=[{**r, "env0": {"load1": None}} for r in LEDGERS["inkling"]])
+        self.assertEqual(self.fails(BEST, led), [])
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as t:
