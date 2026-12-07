@@ -118,6 +118,33 @@ source tree, `~/.mlx-serve/builds/qwen4-src`, or without any file of the
 frozen corpus. It removes NAME's old pair first, so a failed run leaves no
 part of an older one to compare.
 
+**Reading a KLD.** `kld:` is teacher-forced prefill in chunks of at most
+256 tokens, so it sees the forward pass and nothing of drafting or verify:
+a change to those alone reads 0 here, and the gates and a greedy check
+(not yet built) judge it. Captures of one build at the base config are
+byte-identical: on 26.12.2, two in separate server processes and a third
+3.4 hours earlier, over all 65,791 positions (2026-12-06; pre-fix tools,
+that is, scored before the harness fixes in #19 onward). So a KLD between
+two builds or configs is movement the change caused, not run-to-run noise
+(measured on 26.12.2's base config; inferred elsewhere). It is judged
+against a numerics-only band, measured per model from a change that only
+reorders the math. The one reading so far is not a `--prefill-chunk`
+capture: within one capture, a text's short and long cuts prefill the same
+tokens in 256-token chunks that end at different offsets, and on the 275
+positions past the short cut's last boundary the logits move 0.008 to
+0.011 pooled, 0.005 to 0.016 a text, in three captures (26.12.1, 26.12.1
+with 8-bit KV, 26.12.2). A full-text capture at `--prefill-chunk 128` is
+planned; until then the band is provisional and its perplexity shift is not
+measured. A change passes on accuracy if its KLD against the current build
+is within the band, its perplexity on the same texts rises no more than the
+band's own, and the gates pass. Outside the band it goes to the user as an
+explicit trade. KLD is reported as movement, not loss. On the band's 275
+positions, 8-bit KV on 26.12.1 and the move from 26.12.1 to 26.12.2 each
+move about 0.02 (over the full texts 0.019 and 0.020, and 0.020 and 0.022
+with perplexity slightly lower): about twice the band, so both are trades.
+The user chose 26.12.2 (#26) on 2026-12-06 for currency, not accuracy,
+before the band existed; that reading is pending the full-text band.
+
 `kvmem:` cuts both prompts with the pack's tokenizer before the idle read,
 sends each with one token out and thinking off, and reads memory once 5
 one-second reads lie within 32 MiB. Each prompt is 64K tokens, or
@@ -278,9 +305,9 @@ do it when you plan the window), or *(not yet)*.
 | Sample memory at 1 Hz: wired and compressed, swap, GPU in-use memory; the server's footprint once at the end | done |
 | Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack identity, harness commit, dirty flag), its `MLX_SERVE_*` environment and the full `pmset -g therm` in each row | done |
 | A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
-| Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |
+| Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one. On 26.12.2 (2026-12-06, one ask) two requests with one seed matched with `--no-mtp` and differed with MTP drafting on, so `seedcheck:` read honoured and ignored |
 | A workload for each client's request profile (OpenCode, pi), each taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
-| A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)* |
+| A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)*; by hand on 26.12.2, greedy repeats with MTP drafting off and not with it on, and no drafting-on greedy answer equals the drafting-off one, so this cannot be an equality check (see THEORY.md, "Repeatability") |
 | KLD and top-1 agreement against our original 8-bit pack | done: `kld:` and `kldcompare` |
 | KLD and top-1 agreement against the BF16 release | *(not yet)*: see the top |
 
