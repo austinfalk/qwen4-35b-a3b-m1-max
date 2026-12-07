@@ -2370,6 +2370,7 @@ class KeepRule(unittest.TestCase):
             self.assertIn("no verdict: no instrument check for up -: the row records no binary", out)
             self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
             for r, why in ((built(self.UP[1]) | {"cfg": {"argv": ["mlx-serve"]}}, "its binary is in no build folder"),
+                           (built(self.UP[1]) | {"cfg": {"argv": [None]}}, "the row records no binary"),
                            (built(self.UP[1]) | {"prov": {}}, "the row records no sha256 of its binary")):
                 ledger.write_text("".join(json.dumps(built(x)) + "\n" for x in self.CTRL + self.UP[:1])
                                   + json.dumps(r) + "\n")

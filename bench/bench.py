@@ -1596,7 +1596,7 @@ def compare(args):
     for r in ctrl + cand:
         argv = (r.get("cfg") or {}).get("argv")
         e, sha = engine(argv), (r.get("prov") or {}).get("bin_sha256")
-        if not argv:
+        if not isinstance(argv, list) or not argv or not isinstance(argv[0], str):
             unknown.append(f"no instrument check for {r['name']} {r['t']}: the row records no binary")
         elif not e:
             unknown.append(f"no instrument check for {r['name']} {r['t']}: its binary is in no build folder")
@@ -2228,7 +2228,7 @@ BAND_CHUNK = 128  # the band capture's --prefill-chunk
 
 def engine(argv):
     """A build's name: the folder its binary is in, such as 26.12.1-stock."""
-    return Path(argv[0]).parent.name if argv else None
+    return Path(argv[0]).parent.name if isinstance(argv, list) and argv and isinstance(argv[0], str) else None
 
 
 INSTRUMENT_KEYS = {"engine", "bin_sha256", "kld", "ppl", "greedy_repeat"}
