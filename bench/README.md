@@ -229,6 +229,37 @@ none): the tok/s or mechanism metrics the change is for.
   out. An arm of one run reads against `TEXT_BAR_ONE` (1.3 to 6.25), from
   pairs of single runs, which spread wider.
 
+**The instrument.** Before a build's numbers decide anything, check the
+instrument on it: three KLD captures of one config, `kld:A`, `kld:B` and
+`kld:CHUNK` (the same config with only `--prefill-chunk 128` added), and two
+or more runs of one config, then `bench.py instrument GREEDY A B CHUNK`.
+It writes `BENCH_OUT/instrument/BUILD.json`:
+
+- A against B, the repeatability: 0 is expected, as a repeat capture on
+  one build is bit-equal (measured on 26.12.2: six captures, three
+  processes, byte-identical).
+- CHUNK against A, the numerics band: its KLD and its perplexity shift,
+  what a change of float order alone moves. mlx-serve prefills a logprob
+  capture in chunks of at most 256 tokens, so CHUNK must be under 256 and
+  differ from A's; `instrument` refuses it otherwise, and refuses a band of
+  0. Qwen4's tail positions moved 0.005-0.016 when the 256-token chunks
+  fell at other offsets; that is the size to expect.
+- How many greedy answers repeat over GREEDY's runs: reported, never
+  gated, since with MTP on they do not repeat.
+
+Without a complete file for a row's binary, `compare` gives `VERDICT NONE`,
+`kldcompare` prints no numbers, and a gate that passes prints
+`NO VERDICT` (a fail still fails). `kldcompare REF NAME` prints each
+part's movement against REF beside the band and the perplexity of both,
+then `PASS-band` when every part's KLD is within the band and its
+perplexity is no worse than the band's own shift, else `TRADE: ...; the
+user decides`. A change passes on numerics only with `PASS-band` and the
+gates passing; the gates stay a separate step. A `kld` capture records its
+build and prefill chunk in `NAME.prov.json`; for one from before,
+`kldcompare REF NAME --engine REF_BUILD NAME_BUILD` names both. KLD and
+perplexity are read at full precision, over the positions upstream's
+compare scores.
+
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b
 (2026-12-05, stock 26.12.1, the original pack at release defaults). A 112

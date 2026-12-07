@@ -13,7 +13,12 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
                                           tests/inkling2_kld.py, into BENCH_OUT/kld/NAME.short.json and NAME.long.json
-  python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
+  python3 bench/bench.py kldcompare REF NAME [--engine REF_BUILD NAME_BUILD]   NAME's KLD movement and perplexity
+                                          against REF's, read against REF's build's numerics band: PASS-band or
+                                          TRADE, once each capture's build has an instrument check
+  python3 bench/bench.py instrument GREEDY A B CHUNK   one build's instrument check: KLD captures A and B of one
+                                          config (repeatability), CHUNK with only --prefill-chunk changed (the
+                                          numerics band), GREEDY's runs' greedy answers; BENCH_OUT/instrument/BUILD.json
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
                                           one session of ~64K and then ~128K tokens, less to fit the server's context
   python3 bench/bench.py probe            this GPU's FP16 matmul peak and read bandwidth (bench/probe.py, MLX_PY)
@@ -1077,7 +1082,7 @@ def run(cfg, scored=True):
                             "gen_s": round(r["gen_s"] or 0, 3), "reasoning_chars": len(r["reasoning"]), "ok": ok,
                             "finish": r["finish"], "odd": odd})
                 with open(OUT / "outputs" / f"{name}.jsonl", "a") as f:
-                    f.write(json.dumps({"w": key_, "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
+                    f.write(json.dumps({"w": key_, "t": res["t"], "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
             res[key_] = out
             res[key_ + "_med"] = round(statistics.median(x["decode"] for x in out), 1)
             gen = sum(x["gen_s"] for x in out)  # every token over every second: a cut-off answer weighs its length
@@ -1586,9 +1591,22 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
+    out = Path(ledgers[-1]).parent
+    shas = {}
+    for r in ctrl + cand:
+        e = engine((r.get("cfg") or {}).get("argv"))
+        if e:
+            shas.setdefault(e, set()).add((r.get("prov") or {}).get("bin_sha256"))
+    builds = sorted(shas)
+    missing = [w for e in builds for w in [instrument_missing(out, e, shas[e])] if w]
+    print("\n".join([f"no verdict: {w}" for w in missing] + [instrument_line(out, e) for e in builds
+                                                             if not instrument_missing(out, e, shas[e])]))
     why = noise_refusal(ctrl + cand)
     if why:
         print("\n".join(f"no verdict: {w}" for w in why))
+    if missing:
+        verdict = "NONE: a build has no instrument check"
+    elif why:
         verdict = "NONE: NOISE does not describe these runs. Measure it over their series with `bench.py noise`"
     print("VERDICT", verdict)
 
@@ -1953,6 +1971,10 @@ def gate_step(cfg, path, fns):
         f.seek(start)
         rows = [json.loads(l) for l in f if l.strip()]
     summary = gate_summary(rows)
+    why = instrument_missing(OUT, engine(cfg["argv"]), [sha256(cfg["argv"][0])] if Path(cfg["argv"][0]).is_file() else [])
+    if why:  # an unchecked instrument certifies no pass; a fail stays a fail
+        summary = [(label, ok, f"NO VERDICT {line[5:]} ({why})" if line.startswith("PASS ") else line)
+                   for label, ok, line in summary]
     for _, _, line in summary:
         print(line, flush=True)
     log("GATES_DONE", cfg["name"], "->", shown(path))
@@ -2081,6 +2103,9 @@ def kld(cfg):
     (OUT / "kld").mkdir(parents=True, exist_ok=True)
     short.unlink(missing_ok=True)
     long.unlink(missing_ok=True)
+    (OUT / "kld" / f"{cfg['name']}.prov.json").write_text(json.dumps(
+        {"engine": engine(cfg["argv"]), "prefill_chunk": flag(cfg, "--prefill-chunk"), "argv": cfg["argv"],
+         "env": cfg.get("env"), **provenance(cfg)}))
     serve(cfg)
     try:
         kld_collect(short, [])
@@ -2091,18 +2116,231 @@ def kld(cfg):
         f"{cfg['name']}")
 
 
-def kld_compare(ref, name):
-    """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long."""
+def kld_pairs(ref, name):
+    """The short and the long captures of REF and NAME, or exit naming the ones missing."""
     if not KLD_PY.is_file():
         sys.exit(f"no {KLD_PY}: sh bench/build.sh clones mlx-serve's source there")
     pairs = [(OUT / "kld" / f"{ref}.{part}.json", OUT / "kld" / f"{name}.{part}.json") for part in ("short", "long")]
     gone = [str(p) for pair in pairs for p in pair if not p.exists()]
     if gone:
         sys.exit(f"no {', '.join(gone)}: run kld:CONFIG for {ref} and for {name} first")
+    return pairs
+
+
+def kld_builds(*names):
+    """The binaries' folders the captures record (kld writes NAME.prov.json beside them), one per capture or None."""
+    out = []
+    for n in names:
+        p = OUT / "kld" / f"{n}.prov.json"
+        out.append(json.loads(p.read_text()).get("engine") if p.is_file() else None)
+    return out
+
+
+def kld_compare(ref, name, engines=None):
+    """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long, with
+    the movement read against the numerics band of REF's build: PASS-band when the KLD is within the band and the
+    perplexity no worse than the band's own shift, else TRADE, for the user. Each capture's build is its
+    NAME.prov.json, or ENGINE for one from before, and each needs an instrument check; the gates stay separate."""
+    pairs = kld_pairs(ref, name)
+    builds = [b or e for b, e in zip(kld_builds(ref, name), engines or (None, None))]
+    if None in builds:
+        sys.exit(f"{' and '.join(n for n, b in zip((ref, name), builds) if not b)} record no build (captured before "
+                 "kld wrote NAME.prov.json): name each capture's, bench.py kldcompare REF NAME --engine REF_BUILD "
+                 "NAME_BUILD")
+    shas = [json.loads(f.read_text()).get("bin_sha256") if f.is_file() else None
+            for f in (OUT / "kld" / f"{n}.prov.json" for n in (ref, name))]
+    why = [w for e in sorted(set(builds)) for w in [instrument_missing(OUT, e, [s for s, b in zip(shas, builds)
+                                                                                 if b == e])] if w]
+    if why:
+        sys.exit("NO VERDICT: " + "; ".join(why))
+    got = {}
     for (r, n), part in zip(pairs, ("short", "long")):
         print(f"{name} against {ref}, {part}:", flush=True)
-        if subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(r), str(n)]).returncode:
-            sys.exit(f"compare failed: {name} against {ref}, {part}")
+        got[part] = kld_stats(r, n, f"{name} against {ref}, {part}", echo=True)
+    for e in sorted(set(builds)):
+        print(instrument_line(OUT, e))
+    print(numerics_verdict(got, json.loads((OUT / "instrument" / f"{builds[0]}.json").read_text())))
+
+
+def numerics_verdict(got, inst):
+    """The movement of a candidate against its reference on each part, {part: kld_stats}, read against the band of
+    the reference's build, inst: lines, then PASS-band when every part's KLD is within the band and its perplexity no
+    worse than the band's own shift, |ppl_chunk - ppl_a| / ppl_a, else TRADE, for the user to decide."""
+    lines, trade = [], None
+    for part in ("short", "long"):
+        g, band = got[part], inst["kld"]["band"][part]
+        pa, pc = inst["ppl"]["a"][part], inst["ppl"]["chunk"][part]
+        ppl_band, shift = abs(pc - pa) / pa, g["ppl_pack"] / g["ppl_ref"] - 1
+        lines.append(f"{part}: movement KLD {g['mean']:.2e}, band {band:.2e}; perplexity {g['ppl_ref']:.4f} to "
+                     f"{g['ppl_pack']:.4f} ({shift:+.4%}), band {ppl_band:.4%}")
+        if trade is None and g["mean"] > band:
+            trade = f"TRADE: movement {g['mean']:.2e} over band {band:.2e} ({part}); the user decides"
+        elif trade is None and shift > ppl_band:
+            trade = f"TRADE: perplexity {shift:+.4%} over band {ppl_band:.4%} ({part}); the user decides"
+    return "\n".join(lines + [trade or "PASS-band"])
+
+
+# ---------------------------------------------------------------- the instrument: is one build repeatable?
+
+KLD_LINE = re.compile(r"mean KLD ([\d.]+) \+/- ([\d.]+)\s+median ([\d.]+)\s+top-1 agreement ([\d.]+)%\s+"
+                      r"ppl release ([\d.]+) pack ([\d.]+)\s+\((\d+) positions\)")
+
+
+def kld_stats(ref, pack, what, echo=False):
+    """NAME against REF at full precision: the mean of upstream's per-position KL(ref || pack), with both
+    perplexities and top-1 agreement over the same positions upstream's compare scores (its printout rounds to 4
+    decimals). Upstream's compare runs first, so its checks hold; with echo its output is printed."""
+    got = subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(ref), str(pack)], capture_output=True,
+                         text=True)
+    if echo:
+        print(got.stdout, end="", flush=True)
+    if got.returncode or not KLD_LINE.search(got.stdout):
+        sys.exit(f"compare failed: {what}: {got.stderr.strip()[-300:]}")
+    kl = runpy.run_path(str(KLD_PY))["kl"]
+    a, b = json.loads(Path(ref).read_text()), json.loads(Path(pack).read_text())
+    ks, top1, nll_a, nll_b = [], 0, 0.0, 0.0
+    for da, db in zip(a["docs"], b["docs"]):
+        for i in range(1, len(da["tokens"])):
+            k = kl(da["top"][i], db["top"][i])
+            if k is None:
+                continue
+            ks.append(k)
+            top1 += max(da["top"][i], key=da["top"][i].get) == max(db["top"][i], key=db["top"][i].get)
+            nll_a -= da["logprob"][i]
+            nll_b -= db["logprob"][i]
+    n = len(ks)
+    return {"mean": statistics.fmean(ks), "top1": top1 / n, "ppl_ref": math.exp(nll_a / n),
+            "ppl_pack": math.exp(nll_b / n), "positions": n}
+
+
+# mlx-serve prefills a logprob capture in chunks of at most 256 tokens (PROMPT_LOGPROBS_CHUNK,
+# src/engines/mlx/prefill_interleave.zig), so --prefill-chunk moves a KLD capture's math only under it.
+KLD_CHUNK_CAP = 256
+BAND_CHUNK = 128  # the band capture's --prefill-chunk
+
+
+def engine(argv):
+    """A build's name: the folder its binary is in, such as 26.12.1-stock."""
+    return Path(argv[0]).parent.name if argv else None
+
+
+INSTRUMENT_KEYS = {"engine", "bin_sha256", "kld", "ppl", "greedy_repeat"}
+
+
+def instrument_missing(out, eng, shas=()):
+    """Why there is no complete instrument check for build ENG under BENCH_OUT/instrument, of the binaries shas (the
+    sha256 the rows recorded, when they did), or None."""
+    p = Path(out) / "instrument" / f"{eng}.json"
+    how = "run bench.py instrument GREEDY A B CHUNK on it"
+    if not p.is_file():
+        return f"no instrument check for {eng}: {how}"
+    try:
+        r = json.loads(p.read_text())
+        ok = (INSTRUMENT_KEYS <= set(r) and r["engine"] == eng
+              and all(isinstance(r[k][f][part], float) for k, f in (("kld", "aa"), ("kld", "band"), ("ppl", "a"),
+                                                                    ("ppl", "chunk")) for part in ("short", "long"))
+              and isinstance(r["t"], str) and isinstance(r["kld"]["chunk"], int)
+              and all(isinstance(r["greedy_repeat"][k], int) for k in ("identical", "runs"))
+              and all(r["kld"]["band"][part] > 0 and (Path(out) / r["kld"]["captures"]["a"][part]).is_file()
+                      for part in ("short", "long")) and r["greedy_repeat"]["prompts"] > 0)
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        return f"the instrument check for {eng} is incomplete ({p}): {how}"
+    other = sorted({s for s in shas if s and s != r["bin_sha256"]})
+    return f"the instrument check for {eng} is of another binary than {', '.join(x[:12] for x in other)}: {how}" \
+        if other else None
+
+
+def instrument_line(out, eng):
+    """The instrument check for ENG, as one line: its repeatability and its numerics band."""
+    r = json.loads((Path(out) / "instrument" / f"{eng}.json").read_text())
+    g, k = r["greedy_repeat"], r["kld"]
+    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.2e} short, {k['aa']['long']:.2e} long; band "
+            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.2e} short, {k['band']['long']:.2e} "
+            f"long; greedy {g['identical']}/{g['prompts']} prompts repeat over {g['runs']} runs (reported, not gated)")
+
+
+def greedy_runs(name, rows):
+    """The greedy answers of NAME's runs in BENCH_OUT/outputs, one list of (text, reasoning) a run: the records stamped
+    with the run time of a ledger row given. Records from before the stamp cannot be told from a window's warm-up, so
+    they are not read."""
+    f = OUT / "outputs" / f"{name}.jsonl"
+    if not f.is_file():
+        sys.exit(f"no {f}: GREEDY must be a config whose runs wrote their answers there")
+    times, runs = {r["t"] for r in rows}, {}
+    for x in map(json.loads, filter(str.strip, open(f))):
+        if x["w"] == "greedy" and x.get("t") in times:
+            runs.setdefault(x["t"], []).append((x["text"], x["reasoning"]))
+    if any(len(r) != len(GREEDY) for r in runs.values()):
+        sys.exit(f"outputs/{name}.jsonl holds runs of greedy answers that are not whole runs of {len(GREEDY)}")
+    return list(runs.values())
+
+
+def instrument(args):
+    """The instrument check of one build. A and B, two kld captures of one config, are its repeatability (0 is
+    expected: a repeat capture is bit-equal). CHUNK, the same config with only --prefill-chunk changed, sets the
+    numerics band: its KLD and perplexity shift against A, what a change of float order alone moves. GREEDY's runs (a
+    config's name in the ledger, all on one binary) report how often greedy answers repeat, without gating it: with
+    MTP on they do not. Writes BENCH_OUT/instrument/BUILD.json, which compare, kldcompare and the gates need."""
+    if len(args) != 4:
+        sys.exit("usage: bench.py instrument GREEDY A B CHUNK  (GREEDY a config's name with 2 or more runs in the "
+                 "ledger; A and B two kld captures of one config; CHUNK one of it with only --prefill-chunk changed)")
+    name, a, b, chunk = args
+    if len({a, b, chunk}) < 3:
+        sys.exit(f"A, B and CHUNK must be three captures, not {a}, {b} and {chunk}")
+    rows = [r for r in map(json.loads, open(LEDGER)) if r["name"] == name and not void(r)]
+    bins = {(r.get("prov") or {}).get("bin_sha256") for r in rows}
+    if len(rows) < 2 or len(bins) != 1 or None in bins:
+        sys.exit(f"{name}: {len(rows)} ledger rows on {len(bins)} binaries, void ones left out; the repeat needs 2 "
+                 "or more on one recorded binary")
+    eng = engine(rows[0]["cfg"]["argv"])
+    other = [e for e in kld_builds(a, b, chunk) if e and e != eng]
+    if other:
+        sys.exit(f"the captures ran on {', '.join(other)}, not {eng}, the build of {name}'s runs")
+    sha = next(iter(bins))
+    provs = {n: json.loads(f.read_text()) for n in (a, b, chunk) for f in [OUT / "kld" / f"{n}.prov.json"] if f.is_file()}
+    off = [n for n, x in provs.items() if x.get("bin_sha256") and x["bin_sha256"] != sha]
+    if off:
+        sys.exit(f"{', '.join(off)} ran on another binary than {name}'s runs ({sha[:12]})")
+    if a in provs and chunk in provs and "argv" in provs[a] and "argv" in provs[chunk]:
+        def bare(x):
+            v = x["argv"]
+            i = v.index("--prefill-chunk") if "--prefill-chunk" in v[:-1] else None
+            return (v if i is None else v[:i] + v[i + 2:]), x.get("env")
+        if bare(provs[a]) != bare(provs[chunk]):
+            sys.exit(f"{chunk} differs from {a} in more than --prefill-chunk: the band would measure that too")
+    provs = list(provs.values())
+    for k in ("bin_sha256", "pack_config_sha256", "pack_files_sha256"):
+        if len({x.get(k) for x in provs}) > 1:
+            sys.exit(f"the captures record different {k}: A, B and CHUNK must be one build and pack")
+    runs = greedy_runs(name, rows)
+    if len(runs) < 2:
+        sys.exit(f"outputs/{name}.jsonl holds {len(runs)} run(s) of greedy answers; the repeat needs 2 or more")
+    same = [i for i in range(len(GREEDY)) if len({run[i] for run in runs}) == 1]
+    width = {n: (json.loads(f.read_text()) if f.is_file() else {}).get("prefill_chunk")
+             for n in (a, chunk) for f in [OUT / "kld" / f"{n}.prov.json"]}
+    if not (width[chunk] or "").isdigit() or int(width[chunk]) >= KLD_CHUNK_CAP or width[chunk] == width[a]:
+        sys.exit(f"{chunk} ran at --prefill-chunk {width[chunk]}: the band needs one under {KLD_CHUNK_CAP}, the cap on "
+                 f"a KLD capture's prefill chunk, and other than {a}'s ({width[a] or 'the default'}); use {BAND_CHUNK}")
+    kld = {"aa": {}, "band": {}, "chunk": int(width[chunk]),
+           "captures": {arm: {part: f"kld/{n}.{part}.json" for part in ("short", "long")}
+                        for arm, n in (("a", a), ("b", b), ("chunk", chunk))}, "builds_recorded": all(kld_builds(a, b, chunk))}
+    ppl = {"a": {}, "chunk": {}}
+    for (r, n), (_, c), part in zip(kld_pairs(a, b), kld_pairs(a, chunk), ("short", "long")):
+        kld["aa"][part] = kld_stats(r, n, f"{b} against {a}, {part}")["mean"]
+        got = kld_stats(r, c, f"{chunk} against {a}, {part}")
+        kld["band"][part], ppl["a"][part], ppl["chunk"][part] = got["mean"], got["ppl_ref"], got["ppl_pack"]
+    if not all(kld["band"].values()):
+        sys.exit(f"{chunk} against {a} reads KLD 0: no band, so no change could pass; check that the chunk width "
+                 "reached the capture")
+    row = {"engine": eng, "bin_sha256": sha, "t": time.strftime("%F %T"), "harness": rows[0]["prov"]["harness"],
+           "kld": kld, "ppl": ppl,
+           "greedy_repeat": {"config": name, "runs": len(runs), "prompts": len(GREEDY), "identical": len(same),
+                             "differ": [i for i in range(len(GREEDY)) if i not in same]}}
+    (OUT / "instrument").mkdir(exist_ok=True)
+    (OUT / "instrument" / f"{eng}.json").write_text(json.dumps(row, indent=1) + "\n")
+    print(instrument_line(OUT, eng))
 
 
 # ---------------------------------------------------------------- memory: KV bytes a token of context
@@ -2386,9 +2624,13 @@ if __name__ == "__main__":
     elif cmd == "check":
         check(args)
     elif cmd == "kldcompare":
-        if len(args) != 2:
-            sys.exit("usage: bench.py kldcompare REF NAME  (config names, such as control and a candidate's)")
-        kld_compare(*args)
+        if len(args) not in (2, 5) or (len(args) == 5 and args[2] != "--engine"):
+            sys.exit("usage: bench.py kldcompare REF NAME [--engine REF_BUILD NAME_BUILD]  (config names, such as "
+                     "control and a candidate's; each capture's build, such as 26.12.1-stock, read from its "
+                     "NAME.prov.json, else from --engine)")
+        kld_compare(*args[:2], args[3:] or None)
+    elif cmd == "instrument":
+        instrument(args)
     elif cmd == "probe":
         step("probe")
     elif cmd == "step":
