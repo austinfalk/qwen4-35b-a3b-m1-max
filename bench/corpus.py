@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Rebuild the frozen texts the harness reads, byte for byte, from mlx-serve at the pinned commit
-(MLX_SERVE_COMMIT in scripts/pins.sh), into bench/out/corpus/.
+(MLX_SERVE_COMMIT in scripts/pins.sh), into BENCH_OUT/corpus/.
 
 - gate.txt: GATE_FILES, upstream's own docs and scripts, joined and repeated 16 times: about 1.5 MB. The prompts
   for prefill, follow-ups, depth and the needles are cut from it.
