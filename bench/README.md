@@ -211,16 +211,22 @@ none): the tok/s or mechanism metrics the change is for.
   accepted trade written before the PR opens), `REJECT` (a loss, no gain),
   `CONFIRM` (the one loss is weak and off target: rerun that workload with
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
-  `NEUTRAL` (neither). While `NOISE_PROVISIONAL` is set, every verdict
-  reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
-  rejected on another model's noise.
+  `NEUTRAL` (neither).
+- The noise judges only **its own series**: `NOISE_KEY` names the packs,
+  builds, panel efforts and harness commits its runs had. A row outside it,
+  a table from fewer than 2 windows, or one with `NOISE_CONFOUND` set gets
+  `VERDICT NONE` and the reasons, `no verdict: ...`; `plan` warns of the
+  same first.
 
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b
 (2026-12-05, stock 26.12.1, the original pack at release defaults). A 112
-GB download ran beside those runs, so the table may overstate the noise a
-little, which makes the rule harder to pass and to fail, not easier. Measure
-it again over a later window's controls and paste the new line in. The
+GB download ran beside those runs, and they are one window, so compare
+gives no verdict on it. Measure it again over control runs of two windows
+or more: `bench.py noise --window NAME ROW... --window NAME ROW...`
+(rows that record their window need no `--window`). It pools each setup's
+spread, leaves out a setup's lone run, and prints `NOISE`, `NOISE_KEY`
+and `NOISE_WINDOWS` to paste in. The
 follow-up times jump from about 0.16 s to 0.5 s in one run of six, so their
 noise is too large to resolve any change: they decide nothing. The runs an
 arm that resolve 3% (`bench.py plan 3%`), at that noise:
@@ -270,7 +276,7 @@ do it when you plan the window), or *(not yet)*.
 | Warm up with one unscored full panel | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the base and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
 | Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
-| Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | done: w1b's 6 control runs |
+| Judge only with noise of the rows' own series, from 2 windows or more, with nothing beside its runs | done: `NOISE_KEY`, `NOISE_WINDOWS`, `NOISE_CONFOUND`; the table needs measuring again |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
