@@ -5,13 +5,16 @@ standard library only.
 
   python3 bench/test_bench.py
 """
-import contextlib, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
+import contextlib, functools, io, json, math, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
 import urllib.request, warnings
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(HERE))
+# Results go to a scratch folder, here and in every bench.py these tests start, never to the real BENCH_OUT.
+SCRATCH_OUT = tempfile.TemporaryDirectory()
+os.environ["BENCH_OUT"] = SCRATCH_OUT.name
 import bench as b  # noqa: E402
 import corpus  # noqa: E402
 
@@ -567,20 +570,60 @@ class Prompts(unittest.TestCase):
 
 
 # A stand-in for upstream's tests/inkling2_kld.py. collect builds its request as upstream's does and writes what it
-# was given; compare logs its files beside them and fails on a pack named `bad`.
+# was given; compare logs its files beside them and fails on a pack named `bad`; kl reads a position's KLD from the
+# candidate's top dict, as cap() writes it.
 FAKE_KLD = r"""
-import json, sys, urllib.request
+import json, math, statistics, sys, urllib.request
 from pathlib import Path
-if sys.argv[1] == "compare":
-    with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
-        f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
-    sys.exit(Path(sys.argv[3]).name.startswith("bad."))
-req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
-out = sys.argv[sys.argv.index("--out") + 1]
-if "--chars" in sys.argv and Path(out).name.startswith("bad."):
-    raise SystemExit("collect failed")
-Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
+
+
+def kl(ref, cand):
+    return cand.get("k") if ref and cand else None
+
+
+def main():
+    if sys.argv[1] == "compare":
+        with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
+            f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
+        a, b = (json.loads(Path(x).read_text()) for x in sys.argv[2:4])
+        k = statistics.fmean(d["top"][1]["k"] for d in b["docs"])
+        nll = lambda c: statistics.fmean(-d["logprob"][1] for d in c["docs"])
+        print(f"mean KLD {k:.4f} +/- 0.0001   median 0.0000   top-1 agreement 99.6%   "
+              f"ppl release {math.exp(nll(a)):.3f} pack {math.exp(nll(b)):.3f}   (1 positions)")
+        sys.exit(Path(sys.argv[3]).name.startswith("bad."))
+    req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
+    out = sys.argv[sys.argv.index("--out") + 1]
+    if "--chars" in sys.argv and Path(out).name.startswith("bad."):
+        raise SystemExit("collect failed")
+    Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
+
+
+if __name__ == "__main__":
+    main()
 """
+
+
+def cap(k=0.0012, ppl=8.2):
+    """A capture of one scored position whose KLD against any reference is k, at perplexity ppl."""
+    return json.dumps({"docs": [{"tokens": [0, 1], "top": [{}, {"k": k, "t": -9.0}], "logprob": [0, -math.log(ppl)]}]})
+
+
+# A complete instrument file: A/A 0, a band of 0.015 with a perplexity shift of 8.2 to 8.22 (0.24%).
+INSTRUMENT_FILE = {"engine": "26.12.1-stock", "bin_sha256": "abc", "t": "-", "harness": "h",
+                   "kld": {"aa": {"short": 0.0, "long": 0.0}, "band": {"short": 0.015, "long": 0.015}, "chunk": 128,
+                           "captures": {arm: {p: f"kld/{n}.{p}.json" for p in ("short", "long")}
+                                        for arm, n in (("a", "aa1"), ("b", "aa2"), ("chunk", "c128"))}, "builds_recorded": True},
+                   "ppl": {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}},
+                   "greedy_repeat": {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 6, "differ": []}}
+
+
+def write_instrument(out, **change):
+    """A complete instrument file under out, with the A capture it names."""
+    (Path(out) / "instrument").mkdir(exist_ok=True)
+    (Path(out) / "kld").mkdir(exist_ok=True)
+    for part in ("short", "long"):
+        (Path(out) / "kld" / f"aa1.{part}.json").write_text(cap())
+    (Path(out) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE | change))
 
 
 class Kld(unittest.TestCase):
@@ -590,7 +633,8 @@ class Kld(unittest.TestCase):
         self.d = Path(self.tmp.name)
         (self.d / "inkling2_kld.py").write_text(FAKE_KLD)
         (self.d / "kld").mkdir()
-        self.saved = {k: getattr(b, k) for k in ("KLD_PY", "OUT", "key")}
+        self.saved = {k: getattr(b, k) for k in ("KLD_PY", "OUT", "key", "kld_compare")}
+        self.saved_compare = b.kld_compare
         b.KLD_PY, b.OUT, b.key = self.d / "inkling2_kld.py", self.d, lambda: "sekret-key"
 
     def tearDown(self):
@@ -617,21 +661,25 @@ class Kld(unittest.TestCase):
         even when a part fails. A run first removes NAME's old pair, so no part of an older run is left to compare;
         the key's wrapper is undone after a failure too."""
         calls = []
-        saved = {k: getattr(b, k) for k in ("serve", "stop")}
+        saved = {k: getattr(b, k) for k in ("serve", "stop", "provenance")}
         b.serve, b.stop = (lambda cfg: calls.append("serve")), (lambda: calls.append("stop"))
         orig = urllib.request.Request
         try:
             (self.d / "kld" / "x.long.json").write_text("old")
+            b.provenance = lambda cfg: {"bin_sha256": "abc"}
             with contextlib.redirect_stdout(io.StringIO()):
-                b.kld({"name": "x"})
+                b.kld({"name": "x", "argv": ["/b/26.12.1-stock/mlx-serve"]})
             self.assertEqual(calls, ["serve", "stop"])
+            self.assertEqual(json.loads((self.d / "kld" / "x.prov.json").read_text()),
+                             {"engine": "26.12.1-stock", "prefill_chunk": None, "argv": ["/b/26.12.1-stock/mlx-serve"],
+                              "env": None, "bin_sha256": "abc"})
             self.assertEqual(json.loads((self.d / "kld" / "x.short.json").read_text())["argv"][-2:],
                              ["--out", str(self.d / "kld" / "x.short.json")])
             self.assertEqual(json.loads((self.d / "kld" / "x.long.json").read_text())["argv"][-4:], b.KLD_LONG)
             calls.clear()
             (self.d / "kld" / "bad.long.json").write_text("old")
             with self.assertRaises(SystemExit) as e:
-                b.kld({"name": "bad"})
+                b.kld({"name": "bad", "argv": ["/b/26.12.1-stock/mlx-serve"]})
             self.assertEqual((str(e.exception), calls), ("collect failed", ["serve", "stop"]))
             self.assertTrue((self.d / "kld" / "bad.short.json").exists())
             self.assertFalse((self.d / "kld" / "bad.long.json").exists())
@@ -649,11 +697,163 @@ class Kld(unittest.TestCase):
                  and any(getattr(t, "id", None) == "CORPUS" for t in n.targets)]
         self.assertEqual(lists, [corpus.KLD_FILES])
 
+    def instrumented(self, sha="abc"):
+        write_instrument(self.d, bin_sha256=sha)
+
+    def test_compare_needs_the_instrument(self):
+        """kldcompare gives no numbers for a build without an instrument check, nor for captures that record no
+        build unless --engine names it; with one, it prints the build's A/A line after the numbers."""
+        for n in ("control", "cand"):
+            for part in ("short", "long"):
+                (self.d / "kld" / f"{n}.{part}.json").write_text(cap())
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "cand")
+        self.assertIn("record no build", str(e.exception))
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "cand", ["26.12.1-stock"] * 2)
+        self.assertIn("NO VERDICT: no instrument check for 26.12.1-stock", str(e.exception))
+        self.assertFalse((self.d / "kld" / "compared.log").exists())
+        self.instrumented()
+        (self.d / "kld" / "cand.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "abc"}))
+        with self.assertRaises(SystemExit) as e:  # one capture records its build, the other none: name it
+            b.kld_compare("control", "cand")
+        self.assertIn("control record no build", str(e.exception))
+        (self.d / "kld" / "control.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "old"}))
+        with self.assertRaises(SystemExit) as e:  # a rebuilt binary in the same folder needs its own check
+            b.kld_compare("control", "cand")
+        self.assertIn("of another binary than old", str(e.exception))
+        (self.d / "kld" / "control.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "abc"}))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.kld_compare("control", "cand")
+        self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.00e+00 short", out.getvalue())
+        self.assertTrue(out.getvalue().rstrip().endswith("PASS-band"), out.getvalue())
+        (self.d / "instrument" / "26.12.1-stock.json").write_text("{}")
+        with self.assertRaises(SystemExit) as e:
+            b.kld_compare("control", "cand")
+        self.assertIn("is incomplete", str(e.exception))
+
+    def test_full_precision(self):
+        """The KLD is read at full precision, not from upstream's 4-decimal print: 4e-05 is not 0."""
+        for n, k in (("a", 0.0012), ("x", 0.00004)):
+            (self.d / "kld" / f"{n}.short.json").write_text(cap(k))
+        got = b.kld_stats(self.d / "kld" / "a.short.json", self.d / "kld" / "x.short.json", "x")
+        self.assertEqual((got["mean"], got["positions"]), (0.00004, 1))
+
+    def test_incomplete_instrument_files(self):
+        """A file without perplexities, with a band of 0, of another engine, or naming an A capture that is gone is
+        incomplete: no verdict reads it."""
+        for change in ({"ppl": {}}, {"kld": INSTRUMENT_FILE["kld"] | {"band": {"short": 0.0, "long": 0.0}}},
+                       {"engine": "other"}, {"greedy_repeat": {}}):
+            write_instrument(self.d, **change)
+            self.assertIn("is incomplete", b.instrument_missing(self.d, "26.12.1-stock", ["abc"]), change)
+        write_instrument(self.d)
+        self.assertIsNone(b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
+        (self.d / "kld" / "aa1.long.json").unlink()
+        self.assertIn("is incomplete", b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
+
+    def test_band_verdict(self):
+        """Within the band on KLD and perplexity is PASS-band; KLD over the band, or perplexity worse by more than
+        the band's own shift, is TRADE for the user; a perplexity gain passes; nothing says loss."""
+        inst = INSTRUMENT_FILE
+
+        def got(kld, ppl):
+            return {p: {"mean": kld, "ppl_ref": 10.0, "ppl_pack": ppl} for p in ("short", "long")}
+        self.assertTrue(b.numerics_verdict(got(0.010, 10.01), inst).endswith("\nPASS-band"))
+        self.assertTrue(b.numerics_verdict(got(0.010, 9.5), inst).endswith("\nPASS-band"))
+        out = b.numerics_verdict(got(0.020, 10.0), inst)
+        self.assertIn("TRADE: movement 2.00e-02 over band 1.50e-02 (short); the user decides", out)
+        out = b.numerics_verdict(got(0.010, 10.05), inst)
+        self.assertIn("TRADE: perplexity +0.5000% over band 0.2439% (short); the user decides", out)
+        self.assertIn("short: movement KLD 1.00e-02, band 1.50e-02; perplexity 10.0000 to 10.0500 (+0.5000%), band 0.2439%", out)
+        self.assertNotIn("loss", out.lower())
+
+    def test_instrument(self):
+        """instrument reads a config's greedy runs (records of a run time, and older blocks without one; void rows
+        left out), the A/A captures' KLD and the CHUNK capture's band, and writes BENCH_OUT/instrument/BUILD.json; runs
+        on two binaries, one run, captures on another build or of another binary, or a capture named twice
+        refuse."""
+        argv = ["/b/26.12.1-stock/mlx-serve"]
+        led = [{"name": "nomtp", "t": t, "cfg": {"argv": argv}, "prov": {"bin_sha256": "abc", "harness": "h"}}
+               for t in ("t1", "t2")]
+        void = {**led[0], "t": "t0", "flags": ["BACKUP_RUNNING"], "prov": {"bin_sha256": "zzz"}}
+        (self.d / "outputs").mkdir()
+        recs = [{"w": "greedy", "text": f"a{i}", "reasoning": ""} for i in range(6)]  # a warm-up before `t`
+        recs += [{"w": "greedy", "t": t, "text": f"a{i}" if i or t == "t1" else "b", "reasoning": ""}
+                 for t in ("t1", "t2") for i in range(6)] + [{"w": "t1", "t": "t1", "text": "x", "reasoning": ""}]
+        (self.d / "outputs" / "nomtp.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+        for n, body in (("aa1", cap()), ("aa2", cap(0.0)), ("c128", cap(0.015, 8.22))):
+            for part in ("short", "long"):
+                (self.d / "kld" / f"{n}.{part}.json").write_text(body)
+        (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
+        saved = b.LEDGER
+        b.LEDGER = self.d / "ledger.jsonl"
+        try:
+            b.LEDGER.write_text("".join(json.dumps(r) + "\n" for r in [void] + led))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            got = json.loads((self.d / "instrument" / "26.12.1-stock.json").read_text())
+            self.assertEqual(got["greedy_repeat"], {"config": "nomtp", "runs": 2, "prompts": 6, "identical": 5,
+                                                    "differ": [0]})  # the warm-up's block before the runs left out
+            self.assertEqual(got["kld"]["aa"], {"short": 0.0, "long": 0.0})
+            self.assertEqual(got["kld"]["band"], {"short": 0.015, "long": 0.015})
+            self.assertEqual(got["kld"]["chunk"], 128)
+            self.assertAlmostEqual(got["ppl"]["a"]["long"], 8.2)
+            self.assertAlmostEqual(got["ppl"]["chunk"]["short"], 8.22)
+            self.assertFalse(got["kld"]["builds_recorded"])
+            self.assertIsNone(b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
+            self.assertIn("greedy 5/6 prompts repeat over 2 runs (reported, not gated)", out.getvalue())
+            for width, why in (("256", "needs one under 256"), (None, "needs one under 256")):
+                (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": width}))
+                with self.assertRaises(SystemExit) as e:
+                    b.instrument(["nomtp", "aa1", "aa2", "c128"])
+                self.assertIn(why, str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("other than aa1's (128)", str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"argv": ["x", "--port", "1"]}))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps(
+                {"prefill_chunk": "128", "argv": ["x", "--port", "1", "--kv-bits", "8", "--prefill-chunk", "128"]}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("differs from aa1 in more than --prefill-chunk", str(e.exception))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
+            (self.d / "kld" / "aa1.prov.json").unlink()
+            for part in ("short", "long"):
+                (self.d / "kld" / f"c128.{part}.json").write_text(cap(0.0))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("reads KLD 0: no band", str(e.exception))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa1", "c128"])
+            self.assertIn("must be three captures", str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"bin_sha256": "abc"}))
+            (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"bin_sha256": "def"}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("aa2 ran on another binary than nomtp's runs (abc)", str(e.exception))
+            (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"engine": "26.12.2-stock"}))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("the captures ran on 26.12.2-stock", str(e.exception))
+            b.LEDGER.write_text(json.dumps(led[0]) + "\n" + json.dumps({**led[1], "prov": {"bin_sha256": "x"}}) + "\n")
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("2 ledger rows on 2 binaries", str(e.exception))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["gone", "aa1", "aa2", "c128"])
+            self.assertIn("0 ledger rows", str(e.exception))
+        finally:
+            b.LEDGER = saved
+
     def test_compare_both_parts(self):
         """kldcompare scores NAME against REF, short then long; a missing run or a failed compare exits by name."""
         for n in ("control", "cand", "bad"):
             for part in ("short", "long"):
-                (self.d / "kld" / f"{n}.{part}.json").write_text("{}")
+                (self.d / "kld" / f"{n}.{part}.json").write_text(cap())
+        self.instrumented()
+        b.kld_compare = functools.partial(self.saved_compare, engines=["26.12.1-stock"] * 2)
         with contextlib.redirect_stdout(io.StringIO()):
             b.kld_compare("control", "cand")
         self.assertEqual((self.d / "kld" / "compared.log").read_text().splitlines(),
@@ -1174,14 +1374,33 @@ echo 4242""",
 if [ "$2" = check ]; then shift 4; printf '%s\\n' "$@"; fi
 if [ "$2" = step ] && [ -f "$STATE/slowstep" ]; then echo $$ >"$STATE/step.pid"; exec /bin/sleep 30; fi""",
     "sleep": ":",
+    # The checkout's commit is on origin/main unless the test says not.
+    "git": """echo "git $*" >>"$LOG"
+case $1 in
+merge-base) [ ! -f "$STATE/offmain" ] ;;
+diff) [ ! -f "$STATE/dirty" ] ;;
+rev-parse) echo abc1234 ;;
+esac""",
 }
+
+
+def in_temp(path):
+    """Whether path is in a folder window.sh refuses as temporary."""
+    p = str(Path(path).resolve())
+    return any(p.startswith(str(Path(t).resolve()) + "/") for t in ("/tmp", "/var/folders", tempfile.gettempdir()))
+
+
+# window.sh refuses a checkout in a temporary folder, so its tests copy it beside this file, or, when this checkout is
+# itself in one, under ~/.cache.
+WINDOW_TEST_DIR = HERE if not in_temp(HERE) else Path.home() / ".cache" / "bench-window-tests"
+WINDOW_TEST_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class Window(unittest.TestCase):
     """window.sh's order of work, run from a copy in a temporary checkout, with launchctl, pgrep, python3 and sleep
     stood in for."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=WINDOW_TEST_DIR, prefix=".window-test-")
         self.d = Path(self.tmp.name)
         (self.d / "bin").mkdir()
         (self.d / "state").mkdir()
@@ -1194,6 +1413,7 @@ class Window(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.d / 'bin'}:{os.environ['PATH']}", HOME=str(self.d),
                         LOG=str(self.d / "log"), STATE=str(self.d / "state"))
         self.env.pop("BENCH_MLX_PY", None)
+        self.env.pop("BENCH_OUT", None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1244,7 +1464,8 @@ class Window(unittest.TestCase):
         r, calls = self.window()
         self.assertEqual(r.returncode, 1)
         self.assertIn("another GPU job holds", r.stdout)
-        self.assertEqual(calls, ["python3 check held"])
+        self.assertEqual(calls, ["git merge-base --is-ancestor HEAD origin/main", "git diff --quiet HEAD",
+                                 "python3 check held"])
         self.assertTrue(self.lock.is_dir())
 
     def test_held_lock_names_what_to_do(self):
@@ -1326,6 +1547,52 @@ class Window(unittest.TestCase):
         self.assertIn(f"<string>{self.d / 'bench'}/window.sh</string>", plist)
         self.assertNotIn("BENCH_MLX_PY", plist)
 
+    def test_shown_paths_outside_the_repo(self):
+        """A log path under BENCH_OUT, outside the repo, shows relative to it; one under neither shows whole."""
+        saved = b.OUT
+        try:
+            b.OUT = Path("/elsewhere/out")
+            self.assertEqual(b.shown(Path("/elsewhere/out/logs/c.log")), Path("logs/c.log"))
+            self.assertEqual(b.shown(b.REPO / "bench" / "x"), Path("bench/x"))
+            self.assertEqual(b.shown(Path("/other/x")), Path("/other/x"))
+        finally:
+            b.OUT = saved
+
+    def test_refuses_a_tmp_checkout_or_a_commit_off_main(self):
+        """A window runs only at a harness commit origin/main holds, and not from a checkout under /tmp; either
+        refusal stops nothing and takes no lock."""
+        (self.d / "state" / "offmain").write_text("")
+        r, calls = self.window()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the harness commit abc1234 is not on origin/main", r.stdout)
+        self.assertFalse([c for c in calls if c.startswith(("launchctl", "python3"))])
+        self.assertFalse(self.lock.exists())
+        (self.d / "state" / "offmain").unlink()
+        (self.d / "state" / "dirty").write_text("")
+        r, calls = self.window()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the checkout has uncommitted changes", r.stdout)
+        self.assertFalse(self.lock.exists())
+        (self.d / "state" / "dirty").unlink()
+        for base in ("/tmp", tempfile.gettempdir()):
+            with tempfile.TemporaryDirectory(dir=base) as t:
+                shutil.copytree(self.d / "bench", Path(t) / "bench")
+                r = subprocess.run(["sh", str(Path(t) / "bench" / "window.sh"), "t", "configs/control.json"],
+                                   env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("is in a temporary folder", r.stdout)
+
+    def test_logs_and_results_go_to_bench_out(self):
+        """The window's log and the detached job's environment use BENCH_OUT, by default under ~/.mlx-serve."""
+        (self.d / "state" / "window").write_text("not running")
+        r, _ = self.detach()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.d / ".mlx-serve" / "bench" / "qwen4"
+        plist = (self.d / "state" / "plist").read_text()
+        self.assertIn(f"<key>BENCH_OUT</key><string>{out}</string>", plist)
+        self.assertIn(f"<string>{out}/logs/window-t.log</string>", plist)
+        self.assertIn(f"log {out}/logs/window-t.log", r.stdout)
+
     def test_detach_passes_the_mlx_python_on(self):
         """launchd passes no environment on, so a detached window gets BENCH_MLX_PY in its job when this shell set it:
         probe then runs in the python check found."""
@@ -1333,7 +1600,7 @@ class Window(unittest.TestCase):
         self.env["BENCH_MLX_PY"] = "/opt/mlx/bin/python"
         r, _ = self.detach()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("<key>BENCH_MLX_PY</key><string>/opt/mlx/bin/python</string></dict>",
+        self.assertIn("<key>BENCH_MLX_PY</key><string>/opt/mlx/bin/python</string>",
                       (self.d / "state" / "plist").read_text())
 
 
@@ -1548,6 +1815,33 @@ class Server(unittest.TestCase):
         self.assertEqual(last["server"]["spec"]["drafted_per_round"], 1.584)
         self.assertGreater(last["mem_peak"]["samples"], 0)
         self.assertGreater(last["mem_peak"]["wired_compressed_gib"], 0)
+
+    def test_a_pass_needs_the_instrument(self):
+        """Without an instrument check for the build, a gate that passes prints NO VERDICT and why; with one, PASS."""
+        (self.d / "boot.txt").write_text(BOOT_OK)
+        (self.d / "config.json").write_text("{}")
+        cfg = self.cfg("ok", "fake")
+        path = self.d / "gates-fake.jsonl"
+        fns = lambda: [("odd", lambda: b.emit(path, b.judged({"gate": "odd", "answers": 2, "odd_answers": 0})))]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
+        eng = Path(sys.executable).parent.name
+        self.assertIn(f"NO VERDICT mem: 1 of 1 rows (no instrument check for {eng}:", out.getvalue())
+        (self.d / "instrument").mkdir()
+        (self.d / "instrument" / f"{eng}.json").write_text("{}")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
+        self.assertIn("is incomplete", out.getvalue())
+        write_instrument(self.d, engine=eng, bin_sha256="other")
+        (self.d / "instrument" / "26.12.1-stock.json").rename(self.d / "instrument" / f"{eng}.json")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
+        self.assertIn("of another binary", out.getvalue())
+        write_instrument(self.d, engine=eng, bin_sha256=b.sha256(cfg["argv"][0]))
+        (self.d / "instrument" / "26.12.1-stock.json").rename(self.d / "instrument" / f"{eng}.json")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            b.gate_step(cfg, path, fns)
+        self.assertIn("PASS mem: 1 of 1 rows", out.getvalue())
 
     def longgates(self, mode, *flags):
         """longgates against the stand-in in mode, over a corpus of 3.2 characters a word, a little denser than the
@@ -1772,11 +2066,12 @@ class KeepRule(unittest.TestCase):
     DOWN = [row("down", greedy_med=53.0, t1_med=50.2), row("down", greedy_med=53.5, t1_med=49.6)]
 
     def setUp(self):
-        self.saved = (b.NOISE, b.NOISE_PROVISIONAL)
-        b.NOISE, b.NOISE_PROVISIONAL = dict(FIXTURE_NOISE), False
+        self.saved = (b.NOISE, b.NOISE_KEY, b.NOISE_WINDOWS, b.NOISE_CONFOUND)
+        b.NOISE, b.NOISE_WINDOWS, b.NOISE_CONFOUND = dict(FIXTURE_NOISE), ["wa", "wb"], None
+        b.NOISE_KEY = {k: [v] for k, v in b.series(row("ctl")).items()}
 
     def tearDown(self):
-        b.NOISE, b.NOISE_PROVISIONAL = self.saved
+        b.NOISE, b.NOISE_KEY, b.NOISE_WINDOWS, b.NOISE_CONFOUND = self.saved
 
     def verdicts(self, ctrl, cand, targets=()):
         lines, verdict = b.keep_rule(ctrl, cand, targets)
@@ -1888,21 +2183,59 @@ class KeepRule(unittest.TestCase):
         cand = [mech_row("x", 1.95, t1_med=49.0), mech_row("x", 1.96, t1_med=49.5)]
         self.assertEqual(self.verdicts(ctrl, cand, ["drafted_per_round"])[1], "TRADE")
 
-    def test_provisional_noise_decides_nothing(self):
-        """While NOISE is another model's, every verdict reads PROVISIONAL with what it would be, and plan says
-        so first: KEEP, TRADE and REJECT never print alone."""
-        b.NOISE_PROVISIONAL = True
+    def test_noise_judges_only_its_series(self):
+        """NOISE gives a verdict only on rows of the series it was measured on, from two windows or more, with
+        nothing beside its runs. Otherwise compare prints why and VERDICT NONE, and plan warns first."""
         both = ["greedy_med", "t1_med"]
-        verdict = b.keep_rule(self.CTRL, self.UP, both)[1]
-        self.assertTrue(verdict.startswith("PROVISIONAL (would be KEEP): the noise table is"), verdict)
-        self.assertTrue(b.keep_rule(self.CTRL, self.DOWN, ["t1_med"])[1].startswith("PROVISIONAL (would be REJECT)"))
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
             ledger.write_text("".join(json.dumps({**r, "cfg": {"targets": both}}) + "\n" for r in self.CTRL + self.UP))
-            out = run_compare(ledger, "1", "2", "3", "vs", "up")
-        self.assertIn("VERDICT PROVISIONAL (would be KEEP)", out)
-        self.assertNotIn("VERDICT KEEP", out)
-        self.assertTrue(printed(b.plan, "3%", "greedy").startswith("PROVISIONAL: the noise table is"))
+            self.assertTrue(run_compare(ledger, "1", "2", "3", "vs", "up").rstrip().endswith("VERDICT KEEP"))
+            self.assertEqual(printed(b.plan, "3%", "greedy").splitlines()[0][:6], "metric")
+            for change, why in (({"NOISE_WINDOWS": ["w1b"]}, "NOISE comes from 1 window (w1b); it needs 2 or more"),
+                                ({"NOISE_CONFOUND": "a download ran"}, "NOISE is confounded: a download ran"),
+                                ({"NOISE_KEY": {**b.NOISE_KEY, "harness": ["abc"]}},
+                                 "ctl - is outside NOISE's series: harness unrecorded or uncommitted")):
+                saved = {k: getattr(b, k) for k in change}
+                for k, v in change.items():
+                    setattr(b, k, v)
+                try:
+                    out = run_compare(ledger, "1", "2", "3", "vs", "up")
+                    self.assertIn("no verdict: " + why, out)
+                    self.assertIn("VERDICT NONE: NOISE does not describe these runs", out)
+                    self.assertNotIn("KEEP", out.splitlines()[-1])
+                    if "NOISE_KEY" not in change:
+                        self.assertIn("compare will give no verdict: " + why, printed(b.plan, "3%", "greedy"))
+                finally:
+                    for k, v in saved.items():
+                        setattr(b, k, v)
+
+    def test_series(self):
+        """A row's series: the pack's and the binary's folders, the panel's efforts (from before rows recorded
+        them, the panel's first ones) and the harness commit."""
+        r = {"cfg": {"argv": ["/b/26.12.1-stock/mlx-serve", "--model", "/m/Qwen4-35B-A3B-8bit", "--port", "8002"]},
+             "prov": {"harness": "b3b56a8f60f3"}}
+        self.assertEqual(b.series(r), {k: v[0] for k, v in self.saved[1].items()})
+        self.assertEqual(b.series({**r, "panel_effort": b.PANEL_EFFORTS}), b.series(r))
+        self.assertIn("think=none", b.series({**r, "panel_effort": {**b.PANEL_EFFORTS, "think": "none"}})["effort"])
+        self.assertEqual(b.series({**r, "panel_effort": "minimal"})["effort"], "panel=minimal")  # Inkling's rows
+        self.assertIsNone(b.series({**r, "prov": {"harness": "b3b56a8f60f3", "harness_dirty": True}})["harness"])
+
+    def test_harness_in_series(self):
+        """A harness commit is in the series when the key names it or it descends from one the key names: main's
+        later commits stay in; a branch's commit, an unrecorded one, or a dirty tree do not."""
+        key = {**b.NOISE_KEY, "harness": ["b3b56a8f60f3", "56c32cc13ae6"]}
+        saved = b.NOISE_KEY
+        b.NOISE_KEY = key
+        try:
+            self.assertTrue(b.in_series("harness", "b3b56a8f60f3"))
+            self.assertFalse(b.in_series("harness", None))
+            if subprocess.run(["git", "-C", str(b.REPO), "cat-file", "-e", "1ec5a2e"], capture_output=True).returncode:
+                self.skipTest("a shallow clone without main's history")
+            self.assertTrue(b.in_series("harness", "1ec5a2e"))  # #18, after #12 on main
+            self.assertFalse(b.in_series("harness", "8505f20"))  # #10, before #12
+        finally:
+            b.NOISE_KEY = saved
 
     def test_zero_mechanism_has_no_ratio(self):
         """A sampled-only panel can run no copy round: copy_per_round reads 0 and gets no ratio, not a crash."""
@@ -1934,6 +2267,50 @@ class KeepRule(unittest.TestCase):
         ctrl = [row("c", greedy_med=53.0, startup_s=2.2), row("c", greedy_med=53.1, startup_s=3.3)]
         cand = [row("x", greedy_med=53.0, startup_s=12.3), row("x", greedy_med=53.2, startup_s=12.3)]
         self.assertEqual(self.verdicts(ctrl, cand), ({"greedy_med": "-", "startup_s": "info"}, "NEUTRAL"))
+
+    def test_compare_needs_the_instrument(self):
+        """A row's build without BENCH_OUT/instrument/BUILD.json beside the ledger gets VERDICT NONE; with it, the verdict
+        and the build's A/A line."""
+        both = ["greedy_med", "t1_med"]
+        cfg = {"targets": both, "argv": ["/b/26.12.1-stock/mlx-serve"]}
+        b.NOISE_KEY = {**b.NOISE_KEY, "engine": ["26.12.1-stock"]}  # the rows' build, inside the noise's series
+        with tempfile.TemporaryDirectory() as t:
+            ledger = Path(t) / "ledger.jsonl"
+            ledger.write_text("".join(json.dumps({**r, "cfg": cfg}) + "\n" for r in self.CTRL + self.UP))
+            out = run_compare(ledger, "ctl", "vs", "up")
+            self.assertIn("no verdict: no instrument check for 26.12.1-stock", out)
+            self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
+            write_instrument(t)
+            out = run_compare(ledger, "ctl", "vs", "up")
+            self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.00e+00 short", out)
+            self.assertTrue(out.rstrip().endswith("VERDICT KEEP"), out)
+
+    def test_different_text_gets_no_verdict(self):
+        """Arms whose reasoning or generated length differs past the workload's bar time different work: compare
+        says DIFFERENT TEXT, names the workload, and gives no KEEP. At the bar, or with neither arm reasoning, the
+        rule runs as before."""
+        req = lambda rc, n=384: [{"decode": 50.0, "n": n, "reasoning_chars": rc} for _ in range(6)]
+        both = ["greedy_med", "t1_med"]
+        same = [{**r, "greedy": req(1000)} for r in self.UP]
+        ctrl = [{**r, "greedy": req(1000)} for r in self.CTRL]
+        self.assertEqual(b.keep_rule(ctrl, same, both)[1], "KEEP")
+        at_bar = [{**r, "greedy": req(1700)} for r in self.UP]
+        self.assertEqual(b.keep_rule(ctrl, at_bar, both)[1], "KEEP")
+        for cand, why in (([{**r, "greedy": req(0)} for r in self.UP], "greedy reasoning_chars: candidate median 0, "
+                                                                          "control 1000, one is 0, over its 1.7x bar"),
+                          ([{**r, "greedy": req(1701)} for r in self.UP], "1.701x, over its 1.7x bar"),
+                          ([{**r, "greedy": req(1000, n=290)} for r in self.UP], "greedy n: candidate median 290, "
+                                                                                 "control 384, 1.324x, over its 1.3x bar")):
+            lines, verdict = b.keep_rule(ctrl, cand, both)
+            self.assertTrue(verdict.startswith("DIFFERENT TEXT"), verdict)
+            self.assertNotIn("KEEP", verdict)
+            self.assertTrue(any(l.startswith("different text: ") and why in l for l in lines), lines)
+        none = [{**r, "greedy": req(0)} for r in self.CTRL]
+        self.assertEqual(b.keep_rule(none, [{**r, "greedy": req(0)} for r in self.UP], both)[1], "KEEP")
+        self.assertEqual(b.text_differs(self.CTRL, self.UP), [])  # rows with no requests: nothing to compare
+        one = [{**self.UP[0], "greedy": req(1740)}]  # an arm of one run reads against the wider one-run bars
+        self.assertEqual(b.text_differs(ctrl, one), [])
+        self.assertIn("over its 1.75x bar", b.text_differs(ctrl, [{**self.UP[0], "greedy": req(1760)}])[0])
 
     def test_void_rows(self):
         self.assertIsNone(b.void(row("c")))
@@ -1972,22 +2349,39 @@ class KeepRule(unittest.TestCase):
     def test_noise_of(self):
         rows_ = [row("c", greedy_med=v) for v in (52.0, 53.0, 54.0)]
         self.assertEqual(b.noise_of(rows_), {"greedy_med": (round(1 / 53, 3), 3)})
+        other = [{**row("d", greedy_med=v), "cfg": {"argv": ["/b/26.12.2-stock/mlx-serve"]}} for v in (63.0, 63.0, 63.0)]
+        self.assertEqual(b.noise_of(rows_ + other), {"greedy_med": (round(math.sqrt(2 * (1 / 53) ** 2 / 4), 3), 6)})
 
     def test_noise_prints_the_replacement(self):
-        """`bench.py noise` over three control rows prints a NOISE line to paste in, with each metric's noise."""
+        """`bench.py noise` over control rows of two windows prints NOISE, its key and its windows to paste in. Rows
+        of one window, or of none known, print no replacement."""
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
-            ledger.write_text("".join(json.dumps(r) + "\n" for r in self.CTRL))
-            out = printed(b.noise, "--ledger", str(ledger), "ctl")
-        line = next(l for l in out.splitlines() if l.startswith("NOISE = "))
-        self.assertEqual(json.loads(line[len("NOISE = "):]), {m: cv for m, (cv, _) in b.noise_of(self.CTRL).items()})
-        self.assertIn("NOISE_PROVISIONAL = False", out)
+            ledger.write_text("".join(json.dumps({**r, "window": w}) + "\n" for r, w in zip(self.CTRL, ("wa", None, None))))
+            out = printed(b.noise, "--ledger", str(ledger), "1", "--window", "wb", "2", "3")
+            self.assertIn("windows: wa, wb", out)
+            lines = {l.split(" = ")[0]: json.loads(l.split(" = ", 1)[1]) for l in out.splitlines() if " = " in l}
+            self.assertEqual(lines["NOISE"], {m: cv for m, (cv, _) in b.noise_of(self.CTRL).items()})
+            self.assertEqual(lines["NOISE_KEY"], {k: [v] for k, v in b.series(self.CTRL[0]).items()})
+            self.assertEqual(lines["NOISE_WINDOWS"], ["wa", "wb"])
+            lone = {**row("new", greedy_med=60.0), "cfg": {"argv": ["/b/26.12.2-stock/mlx-serve"]}, "window": "wc"}
+            with open(ledger, "a") as f:
+                f.write(json.dumps(lone) + "\n")
+            out = printed(b.noise, "--ledger", str(ledger), "1", "--window", "wb", "2", "3", "4")
+            self.assertIn("left out, the only run of its setup: new -", out)
+            self.assertIn("windows: wa, wb", out)
+            self.assertEqual(json.loads(out.split("NOISE_KEY = ")[1].splitlines()[0])["engine"], [None])
+            for argv, why in ((["1", "2", "3"], "2 row(s) record no window"), (["--window", "wa", "1", "2", "3"],
+                                                                               "the rows come from 1 window")):
+                out = printed(b.noise, "--ledger", str(ledger), *argv)
+                self.assertIn("no replacement: " + why, out)
+                self.assertNotIn("NOISE = ", out)
 
     def test_noise_rows_are_known(self):
         """Every metric has a row in the real table, measured here, the mechanism ones included, and no row names
         anything else."""
         self.assertEqual(set(self.saved[0]), {m for m, _ in b.METRICS})
-        self.assertFalse(self.saved[1])
+        self.assertEqual(set(self.saved[1]), set(b.series({})))
 
 
 if __name__ == "__main__":
