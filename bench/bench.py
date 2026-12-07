@@ -763,8 +763,24 @@ def parse_ioreg(s):
 
 
 def disk_bytes(s):
-    """Bytes read and written since boot over every disk, from `ioreg -c IOBlockStorageDriver -r -k Statistics`."""
-    return sum(int(n) for n in re.findall(r'"Bytes \((?:Read|Write)\)"=(\d+)', s))
+    """Bytes read and written since boot over every disk, from `ioreg -c IOBlockStorageDriver -r -k Statistics`, or
+    None when the output holds no counter (ioreg failed or timed out)."""
+    found = re.findall(r'"Bytes \((?:Read|Write)\)"=(\d+)', s)
+    return sum(map(int, found)) if found else None
+
+
+def io_rate(io0, io1, seconds):
+    """MB a second the disks moved between two disk_bytes reads, or None when a read failed or the total fell (a disk
+    image ejected between them): no rate is better than a false one."""
+    if io0 is None or io1 is None or io1 < io0:
+        return None
+    return round((io1 - io0) / 1e6 / max(seconds, 1e-9), 1)
+
+
+def io_busy(io_mbs, cfg):
+    """Whether a run's disk rate voids it: over IO_MAX_MBS, unless the config caches prefixes on disk, whose own
+    writes are the change under test."""
+    return io_mbs is not None and io_mbs > IO_MAX_MBS and not flag(cfg, "--prefix-cache-disk")
 
 
 def gpu_faults(since):
@@ -1113,7 +1129,9 @@ def run(cfg, scored=True):
                                      "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
                 log(name, "depth", res["depth"][-1])
         io1, t1 = disk_bytes(sh("ioreg", "-c", "IOBlockStorageDriver", "-r", "-k", "Statistics")), time.monotonic()
-        res["io_mbs"] = round((io1 - io0) / 1e6 / max(t1 - t0, 1e-9), 1)
+        res["io_mbs"] = io_rate(io0, io1, t1 - t0)
+        if res["io_mbs"] is None:
+            log(name, "disk rate not read: ioreg gave no counters, or they fell")
         res["wired_after_gib"] = round(wired_gib(), 1)
         res["server"] = server_stats(boot_log())
         stop()
@@ -1125,7 +1143,7 @@ def run(cfg, scored=True):
         res["flags"].append("VIDEO_ENCODING")
     if max(e0["backup_cpu"], res["env1"]["backup_cpu"]) > 20:
         res["flags"].append("BACKUP_RUNNING")
-    if res["io_mbs"] > IO_MAX_MBS and not flag(cfg, "--prefix-cache-disk"):  # a disk cache's own writes are the change
+    if io_busy(res["io_mbs"], cfg):
         res["flags"].append("IO_BUSY")
     res["gpu_faults"] = gpu_faults(started)
     if res["gpu_faults"]:

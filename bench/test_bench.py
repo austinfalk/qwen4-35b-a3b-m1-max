@@ -1941,7 +1941,16 @@ class KeepRule(unittest.TestCase):
         s = ('  | |   "Statistics" = {"Bytes (Read)"=1000,"Operations (Write)"=5,"Bytes (Write)"=200}\n'
              '  | |   "Statistics" = {"Bytes (Read)"=30,"Bytes (Write)"=0}\n')
         self.assertEqual(b.disk_bytes(s), 1230)
-        self.assertEqual(b.disk_bytes(""), 0)
+        self.assertIsNone(b.disk_bytes(""))
+        self.assertEqual(b.io_rate(0, 30_000_000, 1.0), 30.0)
+        self.assertIsNone(b.io_rate(None, 30_000_000, 1.0))  # a failed first read is no huge rate
+        self.assertIsNone(b.io_rate(30_000_000, None, 1.0))
+        self.assertIsNone(b.io_rate(30_000_000, 1_000, 1.0))  # an ejected disk image is no negative rate
+        cfg = {"argv": ["/b/x/mlx-serve"]}
+        self.assertTrue(b.io_busy(30.0, cfg))
+        self.assertFalse(b.io_busy(10.0, cfg))
+        self.assertFalse(b.io_busy(None, cfg))
+        self.assertFalse(b.io_busy(30.0, {"argv": ["/b/x/mlx-serve", "--prefix-cache-disk", "/c"]}))
         saved = b.DIAG
         with tempfile.TemporaryDirectory() as t:
             b.DIAG = Path(t)
