@@ -12,6 +12,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(HERE))
+# Results go to a scratch folder, here and in every bench.py these tests start, never to the real BENCH_OUT.
+SCRATCH_OUT = tempfile.TemporaryDirectory()
+os.environ["BENCH_OUT"] = SCRATCH_OUT.name
 import bench as b  # noqa: E402
 import corpus  # noqa: E402
 
@@ -1174,14 +1177,33 @@ echo 4242""",
 if [ "$2" = check ]; then shift 4; printf '%s\\n' "$@"; fi
 if [ "$2" = step ] && [ -f "$STATE/slowstep" ]; then echo $$ >"$STATE/step.pid"; exec /bin/sleep 30; fi""",
     "sleep": ":",
+    # The checkout's commit is on origin/main unless the test says not.
+    "git": """echo "git $*" >>"$LOG"
+case $1 in
+merge-base) [ ! -f "$STATE/offmain" ] ;;
+diff) [ ! -f "$STATE/dirty" ] ;;
+rev-parse) echo abc1234 ;;
+esac""",
 }
+
+
+def in_temp(path):
+    """Whether path is in a folder window.sh refuses as temporary."""
+    p = str(Path(path).resolve())
+    return any(p.startswith(str(Path(t).resolve()) + "/") for t in ("/tmp", "/var/folders", tempfile.gettempdir()))
+
+
+# window.sh refuses a checkout in a temporary folder, so its tests copy it beside this file, or, when this checkout is
+# itself in one, under ~/.cache.
+WINDOW_TEST_DIR = HERE if not in_temp(HERE) else Path.home() / ".cache" / "bench-window-tests"
+WINDOW_TEST_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class Window(unittest.TestCase):
     """window.sh's order of work, run from a copy in a temporary checkout, with launchctl, pgrep, python3 and sleep
     stood in for."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(dir=WINDOW_TEST_DIR, prefix=".window-test-")
         self.d = Path(self.tmp.name)
         (self.d / "bin").mkdir()
         (self.d / "state").mkdir()
@@ -1194,6 +1216,7 @@ class Window(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.d / 'bin'}:{os.environ['PATH']}", HOME=str(self.d),
                         LOG=str(self.d / "log"), STATE=str(self.d / "state"))
         self.env.pop("BENCH_MLX_PY", None)
+        self.env.pop("BENCH_OUT", None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1244,7 +1267,8 @@ class Window(unittest.TestCase):
         r, calls = self.window()
         self.assertEqual(r.returncode, 1)
         self.assertIn("another GPU job holds", r.stdout)
-        self.assertEqual(calls, ["python3 check held"])
+        self.assertEqual(calls, ["git merge-base --is-ancestor HEAD origin/main", "git diff --quiet HEAD",
+                                 "python3 check held"])
         self.assertTrue(self.lock.is_dir())
 
     def test_held_lock_names_what_to_do(self):
@@ -1326,6 +1350,52 @@ class Window(unittest.TestCase):
         self.assertIn(f"<string>{self.d / 'bench'}/window.sh</string>", plist)
         self.assertNotIn("BENCH_MLX_PY", plist)
 
+    def test_shown_paths_outside_the_repo(self):
+        """A log path under BENCH_OUT, outside the repo, shows relative to it; one under neither shows whole."""
+        saved = b.OUT
+        try:
+            b.OUT = Path("/elsewhere/out")
+            self.assertEqual(b.shown(Path("/elsewhere/out/logs/c.log")), Path("logs/c.log"))
+            self.assertEqual(b.shown(b.REPO / "bench" / "x"), Path("bench/x"))
+            self.assertEqual(b.shown(Path("/other/x")), Path("/other/x"))
+        finally:
+            b.OUT = saved
+
+    def test_refuses_a_tmp_checkout_or_a_commit_off_main(self):
+        """A window runs only at a harness commit origin/main holds, and not from a checkout under /tmp; either
+        refusal stops nothing and takes no lock."""
+        (self.d / "state" / "offmain").write_text("")
+        r, calls = self.window()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the harness commit abc1234 is not on origin/main", r.stdout)
+        self.assertFalse([c for c in calls if c.startswith(("launchctl", "python3"))])
+        self.assertFalse(self.lock.exists())
+        (self.d / "state" / "offmain").unlink()
+        (self.d / "state" / "dirty").write_text("")
+        r, calls = self.window()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("the checkout has uncommitted changes", r.stdout)
+        self.assertFalse(self.lock.exists())
+        (self.d / "state" / "dirty").unlink()
+        for base in ("/tmp", tempfile.gettempdir()):
+            with tempfile.TemporaryDirectory(dir=base) as t:
+                shutil.copytree(self.d / "bench", Path(t) / "bench")
+                r = subprocess.run(["sh", str(Path(t) / "bench" / "window.sh"), "t", "configs/control.json"],
+                                   env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("is in a temporary folder", r.stdout)
+
+    def test_logs_and_results_go_to_bench_out(self):
+        """The window's log and the detached job's environment use BENCH_OUT, by default under ~/.mlx-serve."""
+        (self.d / "state" / "window").write_text("not running")
+        r, _ = self.detach()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        out = self.d / ".mlx-serve" / "bench" / "qwen4"
+        plist = (self.d / "state" / "plist").read_text()
+        self.assertIn(f"<key>BENCH_OUT</key><string>{out}</string>", plist)
+        self.assertIn(f"<string>{out}/logs/window-t.log</string>", plist)
+        self.assertIn(f"log {out}/logs/window-t.log", r.stdout)
+
     def test_detach_passes_the_mlx_python_on(self):
         """launchd passes no environment on, so a detached window gets BENCH_MLX_PY in its job when this shell set it:
         probe then runs in the python check found."""
@@ -1333,7 +1403,7 @@ class Window(unittest.TestCase):
         self.env["BENCH_MLX_PY"] = "/opt/mlx/bin/python"
         r, _ = self.detach()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("<key>BENCH_MLX_PY</key><string>/opt/mlx/bin/python</string></dict>",
+        self.assertIn("<key>BENCH_MLX_PY</key><string>/opt/mlx/bin/python</string>",
                       (self.d / "state" / "plist").read_text())
 
 

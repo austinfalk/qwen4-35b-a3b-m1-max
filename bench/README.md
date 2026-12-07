@@ -14,7 +14,9 @@ layer-streamed BF16 run.
 ## What it measures
 
 `python3 bench/bench.py run CONFIG` runs the speed panel and writes one row
-to `bench/out/ledger.jsonl`. The pack's tokenizer counts the tokens, because
+to `ledger.jsonl` in `BENCH_OUT`, `~/.mlx-serve/bench/qwen4` unless the
+variable names another: one folder for every checkout and worktree, so the
+ledger never splits between them. Every `out/` path below is in it. The pack's tokenizer counts the tokens, because
 mlx-serve's `completion_tokens` varies up to 2x for the same text. Decode is
 the tokens after the first over the time after the first. Each workload's
 score is the median of its prompts (`KEY_med`), and also every token over
@@ -362,7 +364,7 @@ A key outside this table fails the window before anything stops, and so
 does a binary or pack, the config's or the base's, that does not exist.
 Paths may start with `~`. `bench/configs/` tracks only `base.json` and
 `control.json`, and a change to either is a measured change. Put new
-configs in `bench/out/configs/`.
+configs in `configs/` in `BENCH_OUT`: a step path resolves there too.
 
 mlx-serve keeps no round-cost table between boots unless
 `MLX_SERVE_ROUND_COST_PERSIST=1` is set, so each run starts cold. A config
@@ -374,13 +376,16 @@ binary.
 `window.sh` checks every step, takes the lock, stops the sibling's
 production server if it is loaded, and runs each step in turn. A step that
 fails stops the window: it logs `FAIL` and names the steps it did not run.
-A step path resolves against the folder you call from, then `bench/`. With
+A step path resolves against the folder you call from, then `bench/`, then
+`BENCH_OUT`. A window refuses to start from a checkout under `/tmp`, or at a
+harness commit that `origin/main` does not hold, so every row names a
+harness anyone can check out again. With
 `--detach` the window runs as a launchd job,
 `com.llmserver.bench-window-qwen4`, and survives the terminal:
 
 ```sh
 sh bench/window.sh --detach nomtp configs/control.json nomtp.json configs/control.json nomtp.json
-tail -f bench/out/logs/window-nomtp.log
+tail -f ~/.mlx-serve/bench/qwen4/logs/window-nomtp.log
 python3 bench/bench.py compare -4 -2 vs -3 -1
 ```
 
@@ -424,7 +429,7 @@ python3 bench/corpus.py
 ~/.mlx-serve/builds/venv-qwen4-bench/bin/pip install --no-deps --require-hashes -r bench/requirements.txt
 ```
 
-`corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from mlx-serve
+`corpus.py` rebuilds the frozen texts in `corpus/` in `BENCH_OUT` from mlx-serve
 at the pinned commit: `gate.txt`, upstream's docs and scripts, for the
 prompts, `grow.txt`, upstream's source, for `grow:`, and `kld/`, the eight
 files `tests/inkling2_kld.py` reads, for `kld:`. The environment
@@ -433,5 +438,22 @@ holds only `tokenizers`, which counts tokens with the pack's
 keeps it, as mlx-serve reads it.
 
 `python3 bench/test_bench.py` tests the harness's pure parts without a
-server, and `scripts/check.sh` and CI run it. Results, logs, outputs and the
-corpus stay in untracked `bench/out/`. Never commit them.
+server, and `scripts/check.sh` and CI run it, with `BENCH_OUT` in a scratch
+folder. Results, logs, outputs and the corpus stay in `BENCH_OUT`, outside
+the repo. Never commit them.
+
+**Moving to one results folder.** Until this change, each checkout kept its
+own `bench/out/`, and the ledger split between the main checkout and the
+`-ctx` worktree. Once no window runs (queue15 writes to the main checkout's
+`bench/out/` until it ends), move them once, by hand:
+
+1. `mkdir -p ~/.mlx-serve/bench/qwen4`, and copy the main checkout's
+   `bench/out/` into it (`cp -Rp bench/out/. ~/.mlx-serve/bench/qwen4/`).
+2. Append the `-ctx` worktree's `bench/out/ledger.jsonl` to the new
+   `ledger.jsonl`, rows in time order, and copy its `gates-*`, `kvmem-*`,
+   `probe.jsonl`, `kld/`, `outputs/` and `logs/` across, keeping the
+   newer of any file both have (check names with `ls` first: `outputs/`
+   files append by config name, so two of one name are concatenated).
+3. Leave the old `bench/out/` folders in place, read-only, until a
+   `bench.py compare` of a known pair reads the same rows from the new
+   ledger; then delete them.
