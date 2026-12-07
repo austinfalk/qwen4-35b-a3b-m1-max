@@ -22,12 +22,14 @@ function close_item() {
 	if (cur == "") return
 	s = norm(cur)
 	if (cursec == "t") trade[++nt] = s
-	else if (tolower(s) ~ /(^|[^a-z])pending([^a-z]|$)/ && tolower(s) !~ /^(nothing|none|no item)( is| are)?( still)? pending$/) pending[++np] = s
+	else if (tolower(s) ~ /(^|[^a-z])pending([^a-z]|$)/ && tolower(s) !~ /^(nothing|none|no items?)( is| are)?( still)? pending$/) pending[++np] = s
 	cur = ""
 }
 {
 	sub(/\r$/, "")
 	line = $0
+	if (!c && line ~ /^[[:space:]]*(```|~~~)/) { fence = !fence; next }
+	if (fence) next
 	if (c) { if (i = index(line, "-->")) { line = substr(line, i + 3); c = 0 } else next }
 	while (i = index(line, "<!--")) {
 		rest = substr(line, i + 4)
@@ -35,8 +37,6 @@ function close_item() {
 		else { line = substr(line, 1, i - 1); c = 1 }
 	}
 }
-line ~ /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-fence { next }
 line ~ /^## / {
 	close_item()
 	sec = ""
@@ -48,7 +48,7 @@ sec == "" { next }
 line !~ /[^[:space:]]/ { close_item(); next }
 {
 	if (sec == "t") text = 1
-	if (cur != "" && line ~ /^[[:space:]]/ && line !~ /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/) { cur = cur " " line; next }
+	if (cur != "" && line !~ /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/) { cur = cur " " line; next }
 	close_item()
 	cur = line; cursec = sec
 }

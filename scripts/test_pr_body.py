@@ -67,6 +67,9 @@ class Tradeoffs(unittest.TestCase):
         self.assertEqual(check("- The row is pending its window.", "- The row <!-- x --> is pending its window."), 0)
         self.assertEqual(check("None", "- Nothing is pending."), 0)
         self.assertEqual(check("None", "```\n## Scope\n```\n- Pending: the gates."), 1)
+        self.assertEqual(check("None", "```\n<!-- x\n```\n- Pending: the gates."), 1)
+        self.assertEqual(check("- The row is pending its\nsecond window.", "- The row is pending its second window."), 0)
+        self.assertEqual(check("None", "- No items are pending."), 0)
 
     def test_only_verification_is_read_for_pending(self):
         body = "## Tradeoffs\nNone\n\n## Scope\n- Pending upstream's fix.\n\n## Verification\n- The tests pass.\n"
