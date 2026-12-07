@@ -262,14 +262,14 @@ do it when you plan the window), or *(not yet)*.
 | Measure only once the n-gram table's background read is done | done: `serve()` |
 | Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
-| Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
+| Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy, when the disks moved over 20 MB/s while its requests ran (`IO_BUSY`, not for a config with `--prefix-cache-disk`; each row records `io_mbs`), or when macOS wrote a `gpuEvent-*.ips` report after it started (`GPU_FAULT`). compare leaves every such run out | done |
 | Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's source; *(not yet)* seen on a real boot |
 | Count tokens with the pack's tokenizer, not the server's count | done |
 | A unique nonce opens each prefill, follow-up, depth, long-session, needle and growth prompt, so no cache hits | done |
 | Score each workload as the median of its prompts, and as total tokens over total time | done |
 | Warm up with one unscored full panel | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the base and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
-| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
+| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING`, `ON_BATTERY`, `IO_BUSY` or `GPU_FAULT`, or started over the load bound | done: `bench.py compare` |
 | Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | done: w1b's 6 control runs |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |

@@ -141,7 +141,13 @@ LONGCTX = (115000, 100000)
 NEEDLES = (115000, 215000)
 LONG_ROOM = 6000
 GROW_CHARS = 150_000  # chars a growth turn adds, about 50K tokens
-VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING"}
+VOID_FLAGS = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING", "IO_BUSY", "GPU_FAULT"}
+# IO_BUSY: the disks read and wrote more than this, MB a second on average, while the panel's requests ran (the pack's
+# load at boot is before, so it does not count). A guess, set well over a request panel's own few MB a second and well
+# under a download's 50 to 100: each row records io_mbs, so the bar can be set from the rows once they have it.
+IO_MAX_MBS = 20.0
+# GPU_FAULT: macOS writes a gpuEvent report here when the GPU faults or hangs; one newer than a run's start voids it.
+DIAG = Path("/Library/Logs/DiagnosticReports")
 # Characters from scripts an English coding answer should not contain: Greek, Cyrillic, Hebrew, Arabic, Indic,
 # Thai, Hangul, kana and CJK. One in an answer is a random token.
 ODD = re.compile("[\u0370-\u03ff\u0400-\u052f\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f"
@@ -756,6 +762,19 @@ def parse_ioreg(s):
     return gib(n) if n is not None else None
 
 
+def disk_bytes(s):
+    """Bytes read and written since boot over every disk, from `ioreg -c IOBlockStorageDriver -r -k Statistics`."""
+    return sum(int(n) for n in re.findall(r'"Bytes \((?:Read|Write)\)"=(\d+)', s))
+
+
+def gpu_faults(since):
+    """The gpuEvent reports in DIAG written after the epoch time `since`, by name."""
+    try:
+        return sorted(p.name for p in DIAG.glob("gpuEvent-*.ips") if p.stat().st_mtime > since)
+    except OSError:
+        return []
+
+
 def sh(*cmd):
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
@@ -995,6 +1014,7 @@ def run(cfg, scored=True):
     e0 = env_state()
     if not e0["ac"]:
         sys.exit("on battery; refusing")
+    started = time.time()
     res = {"name": name, "cfg": {k: cfg[k] for k in cfg if k not in ("env_all",)}, "t": time.strftime("%F %T"),
            "env0": e0, "flags": [], "prov": provenance(cfg), "server_env": server_env(cfg)}
     with Sampler(cfg.get("sampler", True)) as mem:
@@ -1002,6 +1022,7 @@ def run(cfg, scored=True):
         res["startup_s"] = boot["ready_s"]
         res["ngram_warm_s"], res["warm_wait_s"] = boot["ngram_warm_s"], boot["warm_wait_s"]
         wl = cfg.get("workloads", WORKLOADS)
+        io0, t0 = disk_bytes(sh("ioreg", "-c", "IOBlockStorageDriver", "-r", "-k", "Statistics")), time.monotonic()
         chat([{"role": "user", "content": "Say hello."}], 32, temperature=0, effort="none")
         (OUT / "outputs").mkdir(exist_ok=True)
 
@@ -1091,6 +1112,8 @@ def run(cfg, scored=True):
                 res["depth"].append({"tokens": r["prompt_tokens"], "ttft": round(r["ttft"], 1), "cached": r["cached"],
                                      "decode": round(r["decode"] or 0, 1), "loop": looping(r["text"])})
                 log(name, "depth", res["depth"][-1])
+        io1, t1 = disk_bytes(sh("ioreg", "-c", "IOBlockStorageDriver", "-r", "-k", "Statistics")), time.monotonic()
+        res["io_mbs"] = round((io1 - io0) / 1e6 / max(t1 - t0, 1e-9), 1)
         res["wired_after_gib"] = round(wired_gib(), 1)
         res["server"] = server_stats(boot_log())
         stop()
@@ -1102,6 +1125,11 @@ def run(cfg, scored=True):
         res["flags"].append("VIDEO_ENCODING")
     if max(e0["backup_cpu"], res["env1"]["backup_cpu"]) > 20:
         res["flags"].append("BACKUP_RUNNING")
+    if res["io_mbs"] > IO_MAX_MBS and not flag(cfg, "--prefix-cache-disk"):  # a disk cache's own writes are the change
+        res["flags"].append("IO_BUSY")
+    res["gpu_faults"] = gpu_faults(started)
+    if res["gpu_faults"]:
+        res["flags"].append("GPU_FAULT")
     res["flags"] = sorted(set(res["flags"]))
     if scored:
         with open(LEDGER, "a") as f:

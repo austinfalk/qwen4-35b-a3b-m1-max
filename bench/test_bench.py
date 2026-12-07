@@ -1935,6 +1935,28 @@ class KeepRule(unittest.TestCase):
         cand = [row("x", greedy_med=53.0, startup_s=12.3), row("x", greedy_med=53.2, startup_s=12.3)]
         self.assertEqual(self.verdicts(ctrl, cand), ({"greedy_med": "-", "startup_s": "info"}, "NEUTRAL"))
 
+    def test_disk_and_gpu_faults(self):
+        """IO_BUSY reads every disk's bytes read and written; GPU_FAULT, gpuEvent reports newer than the run's start.
+        Both void a row."""
+        s = ('  | |   "Statistics" = {"Bytes (Read)"=1000,"Operations (Write)"=5,"Bytes (Write)"=200}\n'
+             '  | |   "Statistics" = {"Bytes (Read)"=30,"Bytes (Write)"=0}\n')
+        self.assertEqual(b.disk_bytes(s), 1230)
+        self.assertEqual(b.disk_bytes(""), 0)
+        saved = b.DIAG
+        with tempfile.TemporaryDirectory() as t:
+            b.DIAG = Path(t)
+            try:
+                for name, age in (("gpuEvent-a.ips", 100), ("gpuEvent-b.ips", 0), ("other-c.ips", 0)):
+                    (Path(t) / name).write_text("")
+                    os.utime(Path(t) / name, (time.time() - age, time.time() - age))
+                self.assertEqual(b.gpu_faults(time.time() - 50), ["gpuEvent-b.ips"])
+                b.DIAG = Path(t) / "gone"
+                self.assertEqual(b.gpu_faults(0), [])
+            finally:
+                b.DIAG = saved
+        for f in ("IO_BUSY", "GPU_FAULT"):
+            self.assertEqual(b.void(row("c", flags=[f])), f)
+
     def test_void_rows(self):
         self.assertIsNone(b.void(row("c")))
         self.assertIn("BACKUP_RUNNING", b.void(row("c", flags=["BACKUP_RUNNING", "LOOP:edit"])))
