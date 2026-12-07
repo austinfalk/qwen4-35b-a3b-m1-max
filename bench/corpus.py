@@ -14,6 +14,7 @@ It reads the source tree bench/build.sh clones, so run that first.
 
    python3 bench/corpus.py
 """
+import os
 import re
 import shutil
 import subprocess
@@ -23,7 +24,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SRC = Path("~/.mlx-serve/builds/qwen4-src").expanduser()  # MLX_SERVE_SRC in scripts/lib.sh
-OUT = HERE / "out" / "corpus"
+# Every result, log and corpus of this harness, in one place outside the checkouts, so no worktree keeps its own
+# ledger. BENCH_OUT moves it; bench.py and window.sh read the same.
+BENCH_OUT = Path(os.environ.get("BENCH_OUT") or "~/.mlx-serve/bench/qwen4").expanduser()
+OUT = BENCH_OUT / "corpus"
 
 GATE_FILES = ["README.md", "docs/cli.md", "docs/models.md", "docs/performance.md", "docs/known-issues.md",
               "docs/faq.md", "docs/integrations.md", "docs/building.md", "scripts/build-mlx.sh",
@@ -64,7 +68,7 @@ def main():
     for f in KLD_FILES:
         (OUT / "kld" / f).parent.mkdir(parents=True, exist_ok=True)
         (OUT / "kld" / f).write_bytes(git(SRC, "show", f"{commit}:{f}"))
-    print(f"corpus in {OUT.relative_to(REPO)}, from mlx-serve {commit[:8]}")
+    print(f"corpus in {OUT}, from mlx-serve {commit[:8]}")
 
 
 if __name__ == "__main__":

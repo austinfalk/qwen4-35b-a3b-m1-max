@@ -2,7 +2,7 @@
 """Measure a Qwen4-35B-A3B setup on mlx-serve on this Mac: speed and the gates. Client-timed, standard library
 only. Run it inside bench/window.sh, which stops any production server first and holds the GPU lock.
 
-  python3 bench/bench.py run CONFIG       speed workloads; one line in out/ledger.jsonl
+  python3 bench/bench.py run CONFIG       speed workloads; one line in BENCH_OUT/ledger.jsonl
   python3 bench/bench.py warm CONFIG      the same panel, unscored: no ledger row
   python3 bench/bench.py gates CONFIG     follow-ups, OpenCode-shaped follow-ups, long sessions, needles,
                                           odd characters in sampled answers; a PASS or FAIL line for each gate
@@ -38,11 +38,11 @@ import hashlib, http.client, json, math, os, random, re, runpy, signal, socket, 
 import sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
-from corpus import KLD_FILES
+from corpus import BENCH_OUT, KLD_FILES
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUT = HERE / "out"
+OUT = BENCH_OUT  # outside the checkouts: ~/.mlx-serve/bench/qwen4 unless BENCH_OUT names another
 KEYFILE = Path("~/.config/llm-server/api-key").expanduser()
 BASE_CONFIG = HERE / "configs" / "base.json"
 # The tokenizer's environment: `tokenizers` alone, from bench/requirements.txt (bench/README.md makes it).
@@ -2111,7 +2111,7 @@ def probe():
 
 def step(s):
     """Run one window step. Its config is checked first, so a typo fails before the server starts."""
-    resolved, errs = check_step(s, [Path.cwd(), HERE])
+    resolved, errs = check_step(s, [Path.cwd(), HERE, OUT])
     if errs:
         sys.exit("\n".join(errs))
     cmd, path, extra = parse_step(resolved)
@@ -2160,9 +2160,9 @@ def preflight(steps):
 
 def check(args):
     """Validate a window's steps before anything stops; print each resolved, one a line."""
-    dirs = [HERE]
+    dirs = [HERE, OUT]
     if args[:1] == ["--from"]:
-        dirs, args = [Path(args[1]), HERE], args[2:]
+        dirs, args = [Path(args[1]), HERE, OUT], args[2:]
     checked = [check_step(s, dirs) for s in args]
     errs = [e for _, es in checked for e in es] or ([] if args else ["no steps"])
     errs = errs or preflight([s for s, _ in checked])
@@ -2178,7 +2178,7 @@ def check(args):
 
 
 if __name__ == "__main__":
-    OUT.mkdir(exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "stop":
         stop()
