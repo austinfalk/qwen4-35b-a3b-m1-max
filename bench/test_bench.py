@@ -712,7 +712,7 @@ class Kld(unittest.TestCase):
         (self.d / "kld" / "control.prov.json").write_text(json.dumps({"engine": "26.12.1-stock", "bin_sha256": "abc"}))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             b.kld_compare("control", "cand")
-        self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.0000 short", out.getvalue())
+        self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.00e+00 short", out.getvalue())
         self.assertTrue(out.getvalue().rstrip().endswith("PASS-band"), out.getvalue())
         (self.d / "instrument" / "26.12.1-stock.json").write_text("{}")
         with self.assertRaises(SystemExit) as e:
@@ -736,10 +736,10 @@ class Kld(unittest.TestCase):
         self.assertTrue(b.numerics_verdict(got(0.010, 10.01), inst).endswith("\nPASS-band"))
         self.assertTrue(b.numerics_verdict(got(0.010, 9.5), inst).endswith("\nPASS-band"))
         out = b.numerics_verdict(got(0.020, 10.0), inst)
-        self.assertIn("TRADE: movement 0.0200 over band 0.0150 (short); the user decides", out)
+        self.assertIn("TRADE: movement 2.00e-02 over band 1.50e-02 (short); the user decides", out)
         out = b.numerics_verdict(got(0.010, 10.05), inst)
-        self.assertIn("TRADE: perplexity +0.50% over band 0.24% (short); the user decides", out)
-        self.assertIn("short: movement KLD 0.0100, band 0.0150; perplexity 10.000 to 10.050 (+0.50%), band 0.24%", out)
+        self.assertIn("TRADE: perplexity +0.5000% over band 0.2439% (short); the user decides", out)
+        self.assertIn("short: movement KLD 1.00e-02, band 1.50e-02; perplexity 10.0000 to 10.0500 (+0.5000%), band 0.2439%", out)
         self.assertNotIn("loss", out.lower())
 
     def test_instrument(self):
@@ -2143,7 +2143,7 @@ class KeepRule(unittest.TestCase):
             (Path(t) / "instrument").mkdir()
             (Path(t) / "instrument" / "26.12.1-stock.json").write_text(json.dumps(INSTRUMENT_FILE))
             out = run_compare(ledger, "ctl", "vs", "up")
-            self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.0000 short", out)
+            self.assertIn("instrument 26.12.1-stock (-): A/A KLD 0.00e+00 short", out)
             self.assertTrue(out.rstrip().endswith("VERDICT KEEP"), out)
 
     def test_void_rows(self):

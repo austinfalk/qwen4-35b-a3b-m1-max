@@ -1977,12 +1977,12 @@ def numerics_verdict(got, inst):
         g, band = got[part], inst["kld"]["band"][part]
         pa, pc = inst["ppl"]["a"][part], inst["ppl"]["chunk"][part]
         ppl_band, shift = abs(pc - pa) / pa, g["ppl_pack"] / g["ppl_ref"] - 1
-        lines.append(f"{part}: movement KLD {g['mean']:.4f}, band {band:.4f}; perplexity {g['ppl_ref']:.3f} to "
-                     f"{g['ppl_pack']:.3f} ({shift:+.2%}), band {ppl_band:.2%}")
+        lines.append(f"{part}: movement KLD {g['mean']:.2e}, band {band:.2e}; perplexity {g['ppl_ref']:.4f} to "
+                     f"{g['ppl_pack']:.4f} ({shift:+.4%}), band {ppl_band:.4%}")
         if trade is None and g["mean"] > band:
-            trade = f"TRADE: movement {g['mean']:.4f} over band {band:.4f} ({part}); the user decides"
+            trade = f"TRADE: movement {g['mean']:.2e} over band {band:.2e} ({part}); the user decides"
         elif trade is None and shift > ppl_band:
-            trade = f"TRADE: perplexity {shift:+.2%} over band {ppl_band:.2%} ({part}); the user decides"
+            trade = f"TRADE: perplexity {shift:+.4%} over band {ppl_band:.4%} ({part}); the user decides"
     return "\n".join(lines + [trade or "PASS-band"])
 
 
@@ -2057,8 +2057,8 @@ def instrument_line(out, eng):
     """The instrument check for ENG, as one line: its repeatability and its numerics band."""
     r = json.loads((Path(out) / "instrument" / f"{eng}.json").read_text())
     g, k = r["greedy_repeat"], r["kld"]
-    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.4f} short, {k['aa']['long']:.4f} long; band "
-            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.4f} short, {k['band']['long']:.4f} "
+    return (f"instrument {eng} ({r['t']}): A/A KLD {k['aa']['short']:.2e} short, {k['aa']['long']:.2e} long; band "
+            f"(prefill chunk {k['chunk']} alone changed) KLD {k['band']['short']:.2e} short, {k['band']['long']:.2e} "
             f"long; greedy {g['identical']}/{g['prompts']} prompts repeat over {g['runs']} runs (reported, not gated)")
 
 
