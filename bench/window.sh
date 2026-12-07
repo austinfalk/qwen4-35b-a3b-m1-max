@@ -17,7 +17,12 @@
 #   sh bench/window.sh --detach nomtp warm:configs/control.json \
 #       configs/control.json nomtp.json configs/control.json nomtp.json
 #
-# The log is bench/out/logs/window-NAME.log. --detach refuses while the lock
+# Results and logs go to BENCH_OUT, ~/.mlx-serve/bench/qwen4 unless set: one
+# place for every checkout, so no worktree keeps a ledger of its own. A window
+# refuses to start from a checkout under /tmp, or at a commit origin/main does
+# not hold: its rows must name a harness anyone can check out again.
+#
+# The log is BENCH_OUT/logs/window-NAME.log. --detach refuses while the lock
 # is held or the window's launchd job still runs, so it never boots out a
 # running window. Stopped (INT, TERM or launchctl bootout), a window kills
 # its step, stops the step's server and frees the lock; the job gets 240 s
@@ -28,7 +33,23 @@
 caller=$(pwd)
 cd "$(dirname "$0")" || exit 1
 H=$(pwd)
-mkdir -p out/logs
+export BENCH_OUT="${BENCH_OUT:-$HOME/.mlx-serve/bench/qwen4}"
+tmp=${TMPDIR:-/tmp}
+case $H in
+/tmp/* | /private/tmp/* | /var/folders/* | /private/var/folders/* | "${tmp%/}"/*)
+	echo "window not started: $H is in a temporary folder; run it from a checkout that stays"
+	exit 1
+	;;
+esac
+if ! git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+	echo "window not started: the harness commit $(git rev-parse --short HEAD 2>/dev/null) is not on origin/main; merge it, or git fetch"
+	exit 1
+fi
+if ! git diff --quiet HEAD 2>/dev/null; then
+	echo "window not started: the checkout has uncommitted changes, so its rows would name a commit that did not run; commit or stash them"
+	exit 1
+fi
+mkdir -p "$BENCH_OUT/logs"
 
 detach=no
 if [ "${1:-}" = --detach ]; then
@@ -91,12 +112,12 @@ if [ $detach = yes ]; then
 	# Not the sibling inkling-2-mini-m1-max repo's com.llmserver.bench-window:
 	# a detached window here must not boot out one detached there.
 	L=com.llmserver.bench-window-qwen4
-	P=$H/out/logs/$L.plist
+	P=$BENCH_OUT/logs/$L.plist
 	J=gui/$(id -u)/$L
 	# Booting out a running window would leave its step server and the lock
 	# behind; a finished one stays loaded and is booted out to load anew.
 	if launchctl print "$J" 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; then
-		echo "window $name not started: $L still runs a window; its log is in bench/out/logs"
+		echo "window $name not started: $L still runs a window; its log is in $BENCH_OUT/logs"
 		exit 1
 	fi
 	if [ -d "$LOCK" ]; then
@@ -117,11 +138,12 @@ if [ $detach = yes ]; then
 		printf '<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>'
 		# launchd passes nothing else on: probe's MLX python, when check found it here.
 		[ -z "${BENCH_MLX_PY:-}" ] || printf '<key>BENCH_MLX_PY</key><string>%s</string>' "$BENCH_MLX_PY"
+		printf '<key>BENCH_OUT</key><string>%s</string>' "$BENCH_OUT"
 		printf '</dict>'
-		printf '<key>StandardOutPath</key><string>%s/out/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/out/logs/window-%s.log</string>' "$H" "$name" "$H" "$name"
+		printf '<key>StandardOutPath</key><string>%s/logs/window-%s.log</string><key>StandardErrorPath</key><string>%s/logs/window-%s.log</string>' "$BENCH_OUT" "$name" "$BENCH_OUT" "$name"
 		printf '</dict></plist>\n'
 	} >"$P"
-	launchctl bootstrap "gui/$(id -u)" "$P" && echo "started $name; log bench/out/logs/window-$name.log"
+	launchctl bootstrap "gui/$(id -u)" "$P" && echo "started $name; log $BENCH_OUT/logs/window-$name.log"
 	exit
 fi
 
@@ -134,6 +156,7 @@ mkdir "$LOCK" 2>/dev/null || {
 # while this pid lives.
 printf '%s\n%s\n' $$ "$H" >"$LOCK/window"
 export BENCH_LOCK_HELD=1  # bench.py's servers run under this window's lock
+export BENCH_WINDOW="$name"  # run() records it in each ledger row, so bench.py noise can count windows
 step=
 release() {
 	trap '' INT TERM HUP  # finish: an interrupted release would leave a step server running or the lock held

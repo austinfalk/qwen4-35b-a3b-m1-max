@@ -14,7 +14,9 @@ layer-streamed BF16 run.
 ## What it measures
 
 `python3 bench/bench.py run CONFIG` runs the speed panel and writes one row
-to `bench/out/ledger.jsonl`. The pack's tokenizer counts the tokens, because
+to `ledger.jsonl` in `BENCH_OUT`, `~/.mlx-serve/bench/qwen4` unless the
+variable names another: one folder for every checkout and worktree, so the
+ledger never splits between them. Every `out/` path below is in it. The pack's tokenizer counts the tokens, because
 mlx-serve's `completion_tokens` varies up to 2x for the same text. Decode is
 the tokens after the first over the time after the first. Each workload's
 score is the median of its prompts (`KEY_med`), and also every token over
@@ -118,6 +120,33 @@ source tree, `~/.mlx-serve/builds/qwen4-src`, or without any file of the
 frozen corpus. It removes NAME's old pair first, so a failed run leaves no
 part of an older one to compare.
 
+**Reading a KLD.** `kld:` is teacher-forced prefill in chunks of at most
+256 tokens, so it sees the forward pass and nothing of drafting or verify:
+a change to those alone reads 0 here, and the gates and a greedy check
+(not yet built) judge it. Captures of one build at the base config are
+byte-identical: on 26.12.2, two in separate server processes and a third
+3.4 hours earlier, over all 65,791 positions (2026-12-06; pre-fix tools,
+that is, scored before the harness fixes in #19 onward). So a KLD between
+two builds or configs is movement the change caused, not run-to-run noise
+(measured on 26.12.2's base config; inferred elsewhere). It is judged
+against a numerics-only band, measured per model from a change that only
+reorders the math. The one reading so far is not a `--prefill-chunk`
+capture: within one capture, a text's short and long cuts prefill the same
+tokens in 256-token chunks that end at different offsets, and on the 275
+positions past the short cut's last boundary the logits move 0.008 to
+0.011 pooled, 0.005 to 0.016 a text, in three captures (26.12.1, 26.12.1
+with 8-bit KV, 26.12.2). A full-text capture at `--prefill-chunk 128` is
+planned; until then the band is provisional and its perplexity shift is not
+measured. A change passes on accuracy if its KLD against the current build
+is within the band, its perplexity on the same texts rises no more than the
+band's own, and the gates pass. Outside the band it goes to the user as an
+explicit trade. KLD is reported as movement, not loss. On the band's 275
+positions, 8-bit KV on 26.12.1 and the move from 26.12.1 to 26.12.2 each
+move about 0.02 (over the full texts 0.019 and 0.020, and 0.020 and 0.022
+with perplexity slightly lower): about twice the band, so both are trades.
+The user chose 26.12.2 (#26) on 2026-12-06 for currency, not accuracy,
+before the band existed; that reading is pending the full-text band.
+
 `kvmem:` cuts both prompts with the pack's tokenizer before the idle read,
 sends each with one token out and thinking off, and reads memory once 5
 one-second reads lie within 32 MiB. Each prompt is 64K tokens, or
@@ -211,16 +240,62 @@ none): the tok/s or mechanism metrics the change is for.
   accepted trade written before the PR opens), `REJECT` (a loss, no gain),
   `CONFIRM` (the one loss is weak and off target: rerun that workload with
   the runs an arm it names, sized to resolve the loss's excess over 3%) or
-  `NEUTRAL` (neither). While `NOISE_PROVISIONAL` is set, every verdict
-  reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
-  rejected on another model's noise.
+  `NEUTRAL` (neither).
+- The noise judges only **its own series**: `NOISE_KEY` names the packs,
+  builds, panel efforts and harness commits its runs had. A row outside it,
+  a table from fewer than 2 windows, or one with `NOISE_CONFOUND` set gets
+  `VERDICT NONE` and the reasons, `no verdict: ...`; `plan` warns of the
+  same first.
+- Arms that generated **different text** get no verdict: `DIFFERENT TEXT`
+  and the workloads that differ. For each workload, the arms' medians over
+  every request of the reasoning's characters, and of the tokens generated,
+  must lie within `TEXT_BAR` of each other (a ratio, 1.3 to 3.85 by
+  workload), and an arm that does not reason never meets one that does.
+  Each bar is 1.25 times the widest such ratio between arms of 2 or 3 runs
+  of one setup in this repo's ledger and Inkling 2 Mini's, void rows left
+  out. An arm of one run reads against `TEXT_BAR_ONE` (1.3 to 6.25), from
+  pairs of single runs, which spread wider.
+
+**The instrument.** Before a build's numbers decide anything, check the
+instrument on it: three KLD captures of one config, `kld:A`, `kld:B` and
+`kld:CHUNK` (the same config with only `--prefill-chunk 128` added), and two
+or more runs of one config, then `bench.py instrument GREEDY A B CHUNK`.
+It writes `BENCH_OUT/instrument/BUILD.json`:
+
+- A against B, the repeatability: 0 is expected, as a repeat capture on
+  one build is bit-equal (measured on 26.12.2: six captures, three
+  processes, byte-identical).
+- CHUNK against A, the numerics band: its KLD and its perplexity shift,
+  what a change of float order alone moves. mlx-serve prefills a logprob
+  capture in chunks of at most 256 tokens, so CHUNK must be under 256 and
+  differ from A's; `instrument` refuses it otherwise, and refuses a band of
+  0. Qwen4's tail positions moved 0.005-0.016 when the 256-token chunks
+  fell at other offsets; that is the size to expect.
+- How many greedy answers repeat over GREEDY's runs: reported, never
+  gated, since with MTP on they do not repeat.
+
+Without a complete file for a row's binary, `compare` gives `VERDICT NONE`,
+`kldcompare` prints no numbers, and a gate that passes prints
+`NO VERDICT` (a fail still fails). `kldcompare REF NAME` prints each
+part's movement against REF beside the band and the perplexity of both,
+then `PASS-band` when every part's KLD is within the band and its
+perplexity is no worse than the band's own shift, else `TRADE: ...; the
+user decides`. A change passes on numerics only with `PASS-band` and the
+gates passing; the gates stay a separate step. A `kld` capture records its
+build and prefill chunk in `NAME.prov.json`; for one from before,
+`kldcompare REF NAME --engine REF_BUILD NAME_BUILD` names both. KLD and
+perplexity are read at full precision, over the positions upstream's
+compare scores.
 
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b
 (2026-12-05, stock 26.12.1, the original pack at release defaults). A 112
-GB download ran beside those runs, so the table may overstate the noise a
-little, which makes the rule harder to pass and to fail, not easier. Measure
-it again over a later window's controls and paste the new line in. The
+GB download ran beside those runs, and they are one window, so compare
+gives no verdict on it. Measure it again over control runs of two windows
+or more: `bench.py noise --window NAME ROW... --window NAME ROW...`
+(rows that record their window need no `--window`). It pools each setup's
+spread, leaves out a setup's lone run, and prints `NOISE`, `NOISE_KEY`
+and `NOISE_WINDOWS` to paste in. The
 follow-up times jump from about 0.16 s to 0.5 s in one run of six, so their
 noise is too large to resolve any change: they decide nothing. The runs an
 arm that resolve 3% (`bench.py plan 3%`), at that noise:
@@ -262,15 +337,15 @@ do it when you plan the window), or *(not yet)*.
 | Measure only once the n-gram table's background read is done | done: `serve()` |
 | Require the API key from loopback too, and check the server refuses a request without it | done: `configs/base.json`, `serve()` |
 | A request fails on a stream error event, a missing `finish_reason` or a finish of `error` | done |
-| Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy | done |
+| Refuse to run on battery, or over a load average of 4 after 10 minutes' wait. Flag a run when a video encoder or Time Machine was busy, when the disks moved over 20 MB/s while its requests ran (`IO_BUSY`, not for a config with `--prefix-cache-disk`; each row records `io_mbs`), or when macOS wrote a `gpuEvent-*.ips` report after it started (`GPU_FAULT`). compare leaves every such run out | done |
 | Fail a step whose server log shows no MTP head, or a first request that did not draft with it | done, against 26.12.1's and 26.12.2's source; passing on 11 real 26.12.2 boots, the failure *(not yet)* seen |
 | Count tokens with the pack's tokenizer, not the server's count | done |
 | A unique nonce opens each prefill, follow-up, depth, long-session, needle and growth prompt, so no cache hits | done |
 | Score each workload as the median of its prompts, and as total tokens over total time | done |
 | Warm up with one unscored full panel | done: `window.sh` puts `warm:` of the first speed run's config first, unless a step already warms |
 | Alternate the base and the candidate (A B A B), with the runs an arm from `bench.py plan EFFECT WORKLOAD...` | by hand |
-| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING` or `ON_BATTERY`, or started over the load bound | done: `bench.py compare` |
-| Measure this repo's own noise and replace `NOISE`; until then, no verdict but `PROVISIONAL` | done: w1b's 6 control runs |
+| Apply the keep rule above, leaving out a run flagged `BACKUP_RUNNING`, `VIDEO_ENCODING`, `ON_BATTERY`, `IO_BUSY` or `GPU_FAULT`, or started over the load bound | done: `bench.py compare` |
+| Judge only with noise of the rows' own series, from 2 windows or more, with nothing beside its runs | done: `NOISE_KEY`, `NOISE_WINDOWS`, `NOISE_CONFOUND`; the table needs measuring again |
 | A verdict on every gate row, and a `PASS` or `FAIL` line for each gate | done |
 | The edit check takes exactly one code block equal to the expected file | done |
 | A direct count of random tokens: `odd:` and the `ODD:` flag | done |
@@ -278,9 +353,9 @@ do it when you plan the window), or *(not yet)*.
 | Sample memory at 1 Hz: wired and compressed, swap, GPU in-use memory; the server's footprint once at the end | done |
 | Record the server's `[spec-stats]`, the granted cache budget, provenance (binary, libraries, pack identity, harness commit, dirty flag), its `MLX_SERVE_*` environment and the full `pmset -g therm` in each row | done |
 | A fresh `--prefix-cache-disk` folder for each run, deleted after | *(not yet)* |
-| Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one |
+| Pair sampled prompts across runs and give a bootstrap interval | done: `bench.py compare`. Pairing is by prompt only: the panel sends no `seed`, and `seedcheck:` tells whether mlx-serve would honour one. On 26.12.2 (2026-12-06, one ask) two requests with one seed matched with `--no-mtp` and differed with MTP drafting on, so `seedcheck:` read honoured and ignored |
 | A workload for each client's request profile (OpenCode, pi), each taken from mlx-serve's own request log line during a real session. Today only the `followtools` gate declares a tool, and no workload returns a tool result | *(not yet)* |
-| A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)* |
+| A greedy check with drafting on and off, for a change to drafting or verify | *(not yet)*; by hand on 26.12.2, greedy repeats with MTP drafting off and not with it on, and no drafting-on greedy answer equals the drafting-off one, so this cannot be an equality check (see THEORY.md, "Repeatability") |
 | KLD and top-1 agreement against our original 8-bit pack | done: `kld:` and `kldcompare` |
 | KLD and top-1 agreement against the BF16 release | *(not yet)*: see the top |
 
@@ -362,7 +437,7 @@ A key outside this table fails the window before anything stops, and so
 does a binary or pack, the config's or the base's, that does not exist.
 Paths may start with `~`. `bench/configs/` tracks only `base.json` and
 `control.json`, and a change to either is a measured change. Put new
-configs in `bench/out/configs/`.
+configs in `configs/` in `BENCH_OUT`: a step path resolves there too.
 
 mlx-serve keeps no round-cost table between boots unless
 `MLX_SERVE_ROUND_COST_PERSIST=1` is set, so each run starts cold. A config
@@ -374,13 +449,16 @@ binary.
 `window.sh` checks every step, takes the lock, stops the sibling's
 production server if it is loaded, and runs each step in turn. A step that
 fails stops the window: it logs `FAIL` and names the steps it did not run.
-A step path resolves against the folder you call from, then `bench/`. With
+A step path resolves against the folder you call from, then `bench/`, then
+`BENCH_OUT`. A window refuses to start from a checkout under `/tmp`, or at a
+harness commit that `origin/main` does not hold, so every row names a
+harness anyone can check out again. With
 `--detach` the window runs as a launchd job,
 `com.llmserver.bench-window-qwen4`, and survives the terminal:
 
 ```sh
 sh bench/window.sh --detach nomtp configs/control.json nomtp.json configs/control.json nomtp.json
-tail -f bench/out/logs/window-nomtp.log
+tail -f ~/.mlx-serve/bench/qwen4/logs/window-nomtp.log
 python3 bench/bench.py compare -4 -2 vs -3 -1
 ```
 
@@ -424,7 +502,7 @@ python3 bench/corpus.py
 ~/.mlx-serve/builds/venv-qwen4-bench/bin/pip install --no-deps --require-hashes -r bench/requirements.txt
 ```
 
-`corpus.py` rebuilds the frozen texts in `bench/out/corpus/` from mlx-serve
+`corpus.py` rebuilds the frozen texts in `corpus/` in `BENCH_OUT` from mlx-serve
 at the pinned commit: `gate.txt`, upstream's docs and scripts, for the
 prompts, `grow.txt`, upstream's source, for `grow:`, and `kld/`, the eight
 files `tests/inkling2_kld.py` reads, for `kld:`. The environment
@@ -433,5 +511,22 @@ holds only `tokenizers`, which counts tokens with the pack's
 keeps it, as mlx-serve reads it.
 
 `python3 bench/test_bench.py` tests the harness's pure parts without a
-server, and `scripts/check.sh` and CI run it. Results, logs, outputs and the
-corpus stay in untracked `bench/out/`. Never commit them.
+server, and `scripts/check.sh` and CI run it, with `BENCH_OUT` in a scratch
+folder. Results, logs, outputs and the corpus stay in `BENCH_OUT`, outside
+the repo. Never commit them.
+
+**Moving to one results folder.** Until this change, each checkout kept its
+own `bench/out/`, and the ledger split between the main checkout and the
+`-ctx` worktree. Once no window runs (queue15 writes to the main checkout's
+`bench/out/` until it ends), move them once, by hand:
+
+1. `mkdir -p ~/.mlx-serve/bench/qwen4`, and copy the main checkout's
+   `bench/out/` into it (`cp -Rp bench/out/. ~/.mlx-serve/bench/qwen4/`).
+2. Append the `-ctx` worktree's `bench/out/ledger.jsonl` to the new
+   `ledger.jsonl`, rows in time order, and copy its `gates-*`, `kvmem-*`,
+   `probe.jsonl`, `kld/`, `outputs/` and `logs/` across, keeping the
+   newer of any file both have (check names with `ls` first: `outputs/`
+   files append by config name, so two of one name are concatenated).
+3. Leave the old `bench/out/` folders in place, read-only, until a
+   `bench.py compare` of a known pair reads the same rows from the new
+   ledger; then delete them.

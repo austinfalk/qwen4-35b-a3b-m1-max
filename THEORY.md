@@ -104,12 +104,40 @@ Upstream measured 68% on greedy code and 44% on prose with MTP on (M5 Ultra).
 - At 44% one draft only breaks even, so MTP may not help prose at all.
 - A second draft pays only above about 75% acceptance.
 - A draft head cut to the 32K most-used tokens is worth about 10% at every
-  point. It changes sampled output for a given seed, because the acceptance
-  rule uses the drafter's probabilities; greedy output stays exact. Like
-  every output-changing lever, it needs an accepted trade before it ships.
+  point. It changes which drafts are accepted, because the acceptance rule
+  uses the drafter's probabilities; greedy output would stay exact in exact
+  arithmetic, but on this engine MTP drafting already changes greedy output
+  and makes it vary (below). Like every output-changing lever, it needs an
+  accepted trade before it ships.
 - On this GPU a quantized matrix-vector product slows from about 230 to
   145 GB/s past 8 rows (measured in the sibling study), so a verify should
   stay at 8 rows or fewer.
+
+**Repeatability.** Measured on stock 26.12.2 with the original pack
+(2026-12-05 and 06; pre-fix tools, that is, scored before the harness fixes
+in #19 onward). With `--no-mtp`, all 9 temperature-0 answers (6 greedy, 3
+whole-file edits) came out byte-identical in three server processes, and
+two requests with one seed matched. With MTP drafting on, over 7 server
+processes (five scored runs, a warm-up, and a run a GPU fault stopped after
+its edits), the 6 greedy prompts gave 3, 5, 7, 7, 6 and 7
+different answers, the edits 1, 1 and 3, and two requests with one seed
+differed in one process. None of those 42 greedy answers equals the
+drafting-off answer: each parts from it within its first 24 to 323
+characters. Of the 21 edits, 19 equal it. 26.12.1 with MTP on behaves the
+same over 7 and 6 processes. So MTP drafting changes Qwen4's greedy output
+and makes it non-repeatable. N-gram drafting (`--pld`) was on in both arms
+but drafted nothing, so this says nothing about it; MTP's own copy rounds,
+which draft from the context and stop with `--no-mtp`, did run. The
+probable mechanism is read from the code, not isolated by a run: the draft
+width follows a table of measured round times
+(`src/engines/mlx/spec/round_cost.zig`, fed in `spec/mtp/observe.zig` and
+read in `spec/mtp/planner.zig` beside it) that each server
+process learns afresh, and verifies of different widths round differently,
+so wall-clock timing steers the text. The one setting measured to repeat is
+`--no-mtp`. Against MTP on, with the same binary in other windows and not as
+a race, it decoded greedy at 58.8 tok/s against 59.2 to 60.0 and whole-file
+edits at 163 characters a second against 301 to 304. Whether a pinned draft
+depth repeats is not tested. The trade is the user's.
 
 **N-gram drafts** (`--pld`) cost no bytes to draft: the drafts are copied from
 the context. They pay where text repeats, as in whole-file edits.
