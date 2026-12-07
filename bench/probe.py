@@ -5,7 +5,7 @@ THEORY.md's 365 GB/s came from. Prints one JSON row.
 
   python bench/probe.py [--cpu]
 
-bench.py probe runs it with an MLX python under the GPU lock and appends the row to bench/out/probe.jsonl. --cpu
+bench.py probe runs it with an MLX python under the GPU lock and appends the row to BENCH_OUT/probe.jsonl. --cpu
 runs every path on the CPU with tiny arrays, to check the code without the GPU; its numbers mean nothing.
 
 The four arms take turns: each round times every arm once, in an order rotated each round, so a change in the GPU's
