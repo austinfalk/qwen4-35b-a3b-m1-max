@@ -2268,6 +2268,37 @@ class KeepRule(unittest.TestCase):
         cand = [row("x", greedy_med=53.0, startup_s=12.3), row("x", greedy_med=53.2, startup_s=12.3)]
         self.assertEqual(self.verdicts(ctrl, cand), ({"greedy_med": "-", "startup_s": "info"}, "NEUTRAL"))
 
+    def test_disk_and_gpu_faults(self):
+        """IO_BUSY reads every disk's bytes read and written; GPU_FAULT, gpuEvent reports newer than the run's start.
+        Both void a row."""
+        s = ('  | |   "Statistics" = {"Bytes (Read)"=1000,"Operations (Write)"=5,"Bytes (Write)"=200}\n'
+             '  | |   "Statistics" = {"Bytes (Read)"=30,"Bytes (Write)"=0}\n')
+        self.assertEqual(b.disk_bytes(s), 1230)
+        self.assertIsNone(b.disk_bytes(""))
+        self.assertEqual(b.io_rate(0, 30_000_000, 1.0), 30.0)
+        self.assertIsNone(b.io_rate(None, 30_000_000, 1.0))  # a failed first read is no huge rate
+        self.assertIsNone(b.io_rate(30_000_000, None, 1.0))
+        self.assertIsNone(b.io_rate(30_000_000, 1_000, 1.0))  # an ejected disk image is no negative rate
+        cfg = {"argv": ["/b/x/mlx-serve"]}
+        self.assertTrue(b.io_busy(30.0, cfg))
+        self.assertFalse(b.io_busy(10.0, cfg))
+        self.assertFalse(b.io_busy(None, cfg))
+        self.assertFalse(b.io_busy(30.0, {"argv": ["/b/x/mlx-serve", "--prefix-cache-disk", "/c"]}))
+        saved = b.DIAG
+        with tempfile.TemporaryDirectory() as t:
+            b.DIAG = Path(t)
+            try:
+                for name, age in (("gpuEvent-a.ips", 100), ("gpuEvent-b.ips", 0), ("other-c.ips", 0)):
+                    (Path(t) / name).write_text("")
+                    os.utime(Path(t) / name, (time.time() - age, time.time() - age))
+                self.assertEqual(b.gpu_faults(time.time() - 50), ["gpuEvent-b.ips"])
+                b.DIAG = Path(t) / "gone"
+                self.assertEqual(b.gpu_faults(0), [])
+            finally:
+                b.DIAG = saved
+        for f in ("IO_BUSY", "GPU_FAULT"):
+            self.assertEqual(b.void(row("c", flags=[f])), f)
+
     def test_compare_needs_the_instrument(self):
         """A row's build without BENCH_OUT/instrument/BUILD.json beside the ledger gets VERDICT NONE; with it, the verdict
         and the build's A/A line."""
