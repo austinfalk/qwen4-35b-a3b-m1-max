@@ -2054,7 +2054,7 @@ BUILT = "/b/26.12.1-stock/mlx-serve"
 
 def built(r, **cfg):
     """Row r as run() writes it: its cfg names the binary, on the build write_instrument checks."""
-    return {**r, "cfg": {"argv": [BUILT], **cfg}}
+    return {**r, "cfg": {"argv": [BUILT], **cfg}, "prov": {"bin_sha256": "abc", **(r.get("prov") or {})}}
 
 
 # The keep rule's tests run at this noise, whatever NOISE holds once this repo measures its own.
@@ -2317,7 +2317,7 @@ class KeepRule(unittest.TestCase):
         b.NOISE_KEY = {**b.NOISE_KEY, "engine": ["26.12.1-stock"]}  # the rows' build, inside the noise's series
         with tempfile.TemporaryDirectory() as t:
             ledger = Path(t) / "ledger.jsonl"
-            ledger.write_text("".join(json.dumps({**r, "cfg": cfg}) + "\n" for r in self.CTRL + self.UP))
+            ledger.write_text("".join(json.dumps(built(r, **cfg)) + "\n" for r in self.CTRL + self.UP))
             out = run_compare(ledger, "ctl", "vs", "up")
             self.assertIn("no verdict: no instrument check for 26.12.1-stock", out)
             self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
@@ -2369,6 +2369,13 @@ class KeepRule(unittest.TestCase):
             out = run_compare(ledger, "ctl", "vs", "up")
             self.assertIn("no verdict: no instrument check for up -: the row records no binary", out)
             self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
+            for r, why in ((built(self.UP[1]) | {"cfg": {"argv": ["mlx-serve"]}}, "its binary is in no build folder"),
+                           (built(self.UP[1]) | {"prov": {}}, "the row records no sha256 of its binary")):
+                ledger.write_text("".join(json.dumps(built(x)) + "\n" for x in self.CTRL + self.UP[:1])
+                                  + json.dumps(r) + "\n")
+                out = run_compare(ledger, "ctl", "vs", "up")
+                self.assertIn(f"no verdict: no instrument check for up -: {why}", out)
+                self.assertTrue(out.rstrip().endswith("VERDICT NONE: a build has no instrument check"), out)
 
     def test_compare_command(self):
         with tempfile.TemporaryDirectory() as t:

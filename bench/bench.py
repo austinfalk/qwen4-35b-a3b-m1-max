@@ -1594,11 +1594,16 @@ def compare(args):
     out = Path(ledgers[-1]).parent
     shas, unknown = {}, []
     for r in ctrl + cand:
-        e = engine((r.get("cfg") or {}).get("argv"))
-        if e:
-            shas.setdefault(e, set()).add((r.get("prov") or {}).get("bin_sha256"))
-        else:
+        argv = (r.get("cfg") or {}).get("argv")
+        e, sha = engine(argv), (r.get("prov") or {}).get("bin_sha256")
+        if not argv:
             unknown.append(f"no instrument check for {r['name']} {r['t']}: the row records no binary")
+        elif not e:
+            unknown.append(f"no instrument check for {r['name']} {r['t']}: its binary is in no build folder")
+        elif not sha:  # a folder rebuilt in place would pass on its name alone
+            unknown.append(f"no instrument check for {r['name']} {r['t']}: the row records no sha256 of its binary")
+        else:
+            shas.setdefault(e, set()).add(sha)
     builds = sorted(shas)
     missing = unknown + [w for e in builds for w in [instrument_missing(out, e, shas[e])] if w]
     print("\n".join([f"no verdict: {w}" for w in missing] + [instrument_line(out, e) for e in builds
