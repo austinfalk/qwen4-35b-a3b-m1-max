@@ -1155,7 +1155,7 @@ NOISE_SOURCE = "6 control runs of window w1b on 2026-12-05, stock 26.12.1, the o
 NOISE_KEY = {"model": ["Qwen4-35B-A3B-8bit"], "engine": ["26.12.1-stock"],
              "effort": ["conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low "
                         "thinkdef=default"],
-             "harness": ["b3b56a8f60f3"]}
+             "harness": ["b3b56a8f60f3", "56c32cc13ae6"]}  # #12's branch commit, which w1b ran, and #12 on main
 NOISE_WINDOWS = ["w1b"]
 NOISE_MIN_WINDOWS = 2
 NOISE_CONFOUND = "a 112 GB download ran beside its runs"
@@ -1203,14 +1203,16 @@ def scores(row):
 
 
 def setup(row):
-    """What runs of one setup share: the server's command and environment, the panel's efforts, the harness."""
+    """What runs of one setup share: the server's command and environment, and the panel's efforts. Not the harness
+    commit, which changes with every merge: runs of one setup in two windows pool, so the drift between the windows
+    stays in the noise."""
     cfg, k = row.get("cfg") or {}, series(row)
-    return json.dumps([cfg.get("argv"), cfg.get("env"), k["effort"], k["harness"]])
+    return json.dumps([cfg.get("argv"), cfg.get("env"), k["effort"]])
 
 
 def noise_of(rows):
     """Each metric's standard deviation over its mean across runs of one setup, pooled over the setups among rows (the
-    same server command, environment, efforts and harness), with its count of runs: NOISE's source. A metric needs
+    same server command, environment and efforts), with its count of runs: NOISE's source. A metric needs
     three runs."""
     setups = {}
     for r in rows:
@@ -1432,13 +1434,33 @@ EFFORTS_BEFORE = {"greedy": "none", "t1": "none", "edit": "none", "think": "low"
 
 def series(row):
     """What a row's noise depends on, as NOISE_KEY names it: the pack's folder, the binary's, the panel's efforts and
-    the harness commit."""
+    the harness commit. A row from a tree with uncommitted changes has no commit to name. The sibling Inkling harness
+    records one effort for the panel, a string."""
     argv = (row.get("cfg") or {}).get("argv") or []
     model = Path(argv[argv.index("--model") + 1]).name if "--model" in argv[:-1] else None
     efforts = row.get("panel_effort", EFFORTS_BEFORE)
+    prov = row.get("prov") or {}
     return {"model": model, "engine": Path(argv[0]).parent.name if argv else None,
-            "effort": " ".join(f"{w}={e or 'default'}" for w, e in sorted(efforts.items())),
-            "harness": (row.get("prov") or {}).get("harness")}
+            "effort": f"panel={efforts}" if isinstance(efforts, str) else
+            " ".join(f"{w}={e or 'default'}" for w, e in sorted(efforts.items())),
+            "harness": None if prov.get("harness_dirty") else prov.get("harness")}
+
+
+DESCENDS = {}
+
+
+def descends(commit, base):
+    """Whether harness commit descends from base (or is it) in this checkout's history."""
+    if (commit, base) not in DESCENDS:
+        DESCENDS[commit, base] = bool(commit) and subprocess.run(
+            ["git", "-C", str(REPO), "merge-base", "--is-ancestor", base, commit], capture_output=True).returncode == 0
+    return DESCENDS[commit, base]
+
+
+def in_series(k, v):
+    """Whether a row's series value v is inside NOISE_KEY[k]: the harness when it descends from a key commit, since a
+    merge that does not touch the panel keeps its noise; a merge that does must reset NOISE_KEY's harness."""
+    return v in NOISE_KEY[k] or k == "harness" and any(base and descends(v, base) for base in NOISE_KEY[k])
 
 
 def noise_refusal(rows):
@@ -1450,7 +1472,7 @@ def noise_refusal(rows):
     if NOISE_CONFOUND:
         why.append(f"NOISE is confounded: {NOISE_CONFOUND}")
     for r in rows:
-        off = [f"{k} {v}" for k, v in series(r).items() if v not in NOISE_KEY[k]]
+        off = [f"{k} {v or 'unrecorded or uncommitted'}" for k, v in series(r).items() if not in_series(k, v)]
         if off:
             why.append(f"{r['name']} {r['t']} is outside NOISE's series: {', '.join(off)}")
     return why

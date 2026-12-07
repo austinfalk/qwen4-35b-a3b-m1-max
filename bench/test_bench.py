@@ -1901,7 +1901,7 @@ class KeepRule(unittest.TestCase):
             for change, why in (({"NOISE_WINDOWS": ["w1b"]}, "NOISE comes from 1 window (w1b); it needs 2 or more"),
                                 ({"NOISE_CONFOUND": "a download ran"}, "NOISE is confounded: a download ran"),
                                 ({"NOISE_KEY": {**b.NOISE_KEY, "harness": ["abc"]}},
-                                 "ctl - is outside NOISE's series: harness None")):
+                                 "ctl - is outside NOISE's series: harness unrecorded or uncommitted")):
                 saved = {k: getattr(b, k) for k in change}
                 for k, v in change.items():
                     setattr(b, k, v)
@@ -1924,6 +1924,24 @@ class KeepRule(unittest.TestCase):
         self.assertEqual(b.series(r), {k: v[0] for k, v in self.saved[1].items()})
         self.assertEqual(b.series({**r, "panel_effort": b.PANEL_EFFORTS}), b.series(r))
         self.assertIn("think=none", b.series({**r, "panel_effort": {**b.PANEL_EFFORTS, "think": "none"}})["effort"])
+        self.assertEqual(b.series({**r, "panel_effort": "minimal"})["effort"], "panel=minimal")  # Inkling's rows
+        self.assertIsNone(b.series({**r, "prov": {"harness": "b3b56a8f60f3", "harness_dirty": True}})["harness"])
+
+    def test_harness_in_series(self):
+        """A harness commit is in the series when the key names it or it descends from one the key names: main's
+        later commits stay in; a branch's commit, an unrecorded one, or a dirty tree do not."""
+        key = {**b.NOISE_KEY, "harness": ["b3b56a8f60f3", "56c32cc13ae6"]}
+        saved = b.NOISE_KEY
+        b.NOISE_KEY = key
+        try:
+            self.assertTrue(b.in_series("harness", "b3b56a8f60f3"))
+            self.assertFalse(b.in_series("harness", None))
+            if subprocess.run(["git", "-C", str(b.REPO), "cat-file", "-e", "1ec5a2e"], capture_output=True).returncode:
+                self.skipTest("a shallow clone without main's history")
+            self.assertTrue(b.in_series("harness", "1ec5a2e"))  # #18, after #12 on main
+            self.assertFalse(b.in_series("harness", "8505f20"))  # #10, before #12
+        finally:
+            b.NOISE_KEY = saved
 
     def test_zero_mechanism_has_no_ratio(self):
         """A sampled-only panel can run no copy round: copy_per_round reads 0 and gets no ratio, not a crash."""
