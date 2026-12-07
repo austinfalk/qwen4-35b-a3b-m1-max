@@ -45,7 +45,7 @@ class Tradeoffs(unittest.TestCase):
         dropped = BODY.replace("- The 8-bit KV row is pending its second window.\n\n", "\n")
         code, out = sh("check-tradeoffs.sh", dropped)
         self.assertEqual(code, 1)
-        self.assertIn("not repeated word for word in Tradeoffs: The 8-bit KV row is pending its second window.", out)
+        self.assertIn("not repeated word for word in Tradeoffs: The 8-bit KV row is pending its second window\n", out)
         reworded = BODY.replace("- The 8-bit KV row is pending its second", "- The 8-bit KV row waits for its second")
         self.assertEqual(sh("check-tradeoffs.sh", reworded)[0], 1)
 
@@ -54,6 +54,19 @@ class Tradeoffs(unittest.TestCase):
                            ("- The suspending step passed.", 0), ("<!-- pending -->", 0), ("1. [ ] pending", 1)):
             body = f"## Tradeoffs\nNone\n\n## Verification\n{line}\n"
             self.assertEqual(sh("check-tradeoffs.sh", body)[0], code, line)
+
+    def test_review_cases(self):
+        """A short pending line is not repeated by a longer line that merely holds it; a Tradeoffs item that begins
+        with it, its end punctuation aside, repeats it; a wrapped item and an inline comment read as one line;
+        "Nothing is pending" is no item; a "## " line in a code block ends no section."""
+        def check(trade, ver):
+            return sh("check-tradeoffs.sh", f"## Tradeoffs\n{trade}\n\n## Verification\n{ver}\n")[0]
+        self.assertEqual(check("- Some checks are still pending.", "- [ ] pending"), 1)
+        self.assertEqual(check("- The row is pending its window; we accept that.", "- [ ] The row is pending its window."), 0)
+        self.assertEqual(check("- The row is pending its second window.", "- [ ] The row is pending its\n  second window."), 0)
+        self.assertEqual(check("- The row is pending its window.", "- The row <!-- x --> is pending its window."), 0)
+        self.assertEqual(check("None", "- Nothing is pending."), 0)
+        self.assertEqual(check("None", "```\n## Scope\n```\n- Pending: the gates."), 1)
 
     def test_only_verification_is_read_for_pending(self):
         body = "## Tradeoffs\nNone\n\n## Scope\n- Pending upstream's fix.\n\n## Verification\n- The tests pass.\n"
@@ -66,7 +79,7 @@ class DecisionCard(unittest.TestCase):
         code, out = sh("decision-card.sh", body, "-")
         self.assertEqual(code, 0, out)
         trade, flagged = out.split("\n## Pending, inferred, not measured, floor, provisional (4)\n")
-        self.assertEqual(trade, "## Tradeoffs\n<!-- What this costs. -->\n- Costs a minute.\n"
+        self.assertEqual(trade, "## Tradeoffs\n\n- Costs a minute.\n"
                                 "- The 8-bit KV row is pending its second window.\n\n")
         self.assertEqual(flagged.splitlines(), ["- The 8-bit KV row is pending its second window.",
                                                 "- [ ] The 8-bit KV row is pending its second window.",
