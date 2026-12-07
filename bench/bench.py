@@ -13,8 +13,9 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
                                           tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
-  python3 bench/bench.py kldcompare REF NAME [--engine BUILD]   KLD and top-1 agreement of NAME's logprobs against
-                                          REF's, both kld runs, once the build has an instrument check
+  python3 bench/bench.py kldcompare REF NAME [--engine REF_BUILD NAME_BUILD]   NAME's KLD movement and perplexity
+                                          against REF's, read against REF's build's numerics band: PASS-band or
+                                          TRADE, once each capture's build has an instrument check
   python3 bench/bench.py instrument GREEDY A B CHUNK   one build's instrument check: KLD captures A and B of one
                                           config (repeatability), CHUNK with only --prefill-chunk changed (the
                                           numerics band), GREEDY's runs' greedy answers; out/instrument/BUILD.json
@@ -1941,16 +1942,17 @@ def kld_builds(*names):
     return out
 
 
-def kld_compare(ref, name, engine=None):
+def kld_compare(ref, name, engines=None):
     """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long, with
     the movement read against the numerics band of REF's build: PASS-band when the KLD is within the band and the
     perplexity no worse than the band's own shift, else TRADE, for the user. Each capture's build is its
     NAME.prov.json, or ENGINE for one from before, and each needs an instrument check; the gates stay separate."""
     pairs = kld_pairs(ref, name)
-    builds = [b or engine for b in kld_builds(ref, name)]
+    builds = [b or e for b, e in zip(kld_builds(ref, name), engines or (None, None))]
     if None in builds:
         sys.exit(f"{' and '.join(n for n, b in zip((ref, name), builds) if not b)} record no build (captured before "
-                 "kld wrote NAME.prov.json): name it, bench.py kldcompare REF NAME --engine BUILD")
+                 "kld wrote NAME.prov.json): name each capture's, bench.py kldcompare REF NAME --engine REF_BUILD "
+                 "NAME_BUILD")
     shas = [json.loads(f.read_text()).get("bin_sha256") if f.is_file() else None
             for f in (OUT / "kld" / f"{n}.prov.json" for n in (ref, name))]
     why = [w for e in sorted(set(builds)) for w in [instrument_missing(OUT, e, [s for s, b in zip(shas, builds)
@@ -1991,16 +1993,36 @@ KLD_LINE = re.compile(r"mean KLD ([\d.]+) \+/- ([\d.]+)\s+median ([\d.]+)\s+top-
 
 
 def kld_stats(ref, pack, what, echo=False):
-    """Upstream's compare of two captures: its mean KLD, standard error, median, top-1 agreement, both perplexities
-    and positions, or exit naming what failed. With echo, its output is printed too."""
+    """NAME against REF at full precision: the mean of upstream's per-position KL(ref || pack), with both
+    perplexities and top-1 agreement over the same positions upstream's compare scores (its printout rounds to 4
+    decimals). Upstream's compare runs first, so its checks hold; with echo its output is printed."""
     got = subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(ref), str(pack)], capture_output=True,
                          text=True)
     if echo:
         print(got.stdout, end="", flush=True)
-    m = KLD_LINE.search(got.stdout)
-    if got.returncode or not m:
+    if got.returncode or not KLD_LINE.search(got.stdout):
         sys.exit(f"compare failed: {what}: {got.stderr.strip()[-300:]}")
-    return dict(zip(("mean", "se", "median", "top1", "ppl_ref", "ppl_pack", "positions"), map(float, m.groups())))
+    kl = runpy.run_path(str(KLD_PY))["kl"]
+    a, b = json.loads(Path(ref).read_text()), json.loads(Path(pack).read_text())
+    ks, top1, nll_a, nll_b = [], 0, 0.0, 0.0
+    for da, db in zip(a["docs"], b["docs"]):
+        for i in range(1, len(da["tokens"])):
+            k = kl(da["top"][i], db["top"][i])
+            if k is None:
+                continue
+            ks.append(k)
+            top1 += max(da["top"][i], key=da["top"][i].get) == max(db["top"][i], key=db["top"][i].get)
+            nll_a -= da["logprob"][i]
+            nll_b -= db["logprob"][i]
+    n = len(ks)
+    return {"mean": statistics.fmean(ks), "top1": top1 / n, "ppl_ref": math.exp(nll_a / n),
+            "ppl_pack": math.exp(nll_b / n), "positions": n}
+
+
+# mlx-serve prefills a logprob capture in chunks of at most 256 tokens (PROMPT_LOGPROBS_CHUNK,
+# src/engines/mlx/prefill_interleave.zig), so --prefill-chunk moves a KLD capture's math only under it.
+KLD_CHUNK_CAP = 256
+BAND_CHUNK = 128  # the band capture's --prefill-chunk
 
 
 def engine(argv):
@@ -2055,9 +2077,11 @@ def greedy_runs(name, rows):
                 runs.setdefault(x["t"], []).append((x["text"], x["reasoning"]))
         else:
             old.append((x["text"], x["reasoning"]))
-    if len(old) % len(GREEDY):
-        sys.exit(f"outputs/{name}.jsonl holds {len(old)} greedy answers without a run time, not whole runs of {len(GREEDY)}")
-    return list(runs.values()) + [old[i:i + len(GREEDY)] for i in range(0, len(old), len(GREEDY))]
+    if len(old) % len(GREEDY) or any(len(r) != len(GREEDY) for r in runs.values()):
+        sys.exit(f"outputs/{name}.jsonl holds runs of greedy answers that are not whole runs of {len(GREEDY)}")
+    blocks = [old[i:i + len(GREEDY)] for i in range(0, len(old), len(GREEDY))]
+    rest = len(rows) - len(runs)  # ledger rows with no record of their run time: the last blocks; earlier ones warmed
+    return list(runs.values()) + (blocks[-rest:] if rest > 0 else [])
 
 
 def instrument(args):
@@ -2089,14 +2113,21 @@ def instrument(args):
     if len(runs) < 2:
         sys.exit(f"outputs/{name}.jsonl holds {len(runs)} run(s) of greedy answers; the repeat needs 2 or more")
     same = [i for i in range(len(GREEDY)) if len({run[i] for run in runs}) == 1]
-    prov = OUT / "kld" / f"{chunk}.prov.json"
-    kld = {"aa": {}, "band": {}, "chunk": json.loads(prov.read_text()).get("prefill_chunk") if prov.is_file() else None,
+    width = {n: (json.loads(f.read_text()) if f.is_file() else {}).get("prefill_chunk")
+             for n in (a, chunk) for f in [OUT / "kld" / f"{n}.prov.json"]}
+    if not (width[chunk] or "").isdigit() or int(width[chunk]) >= KLD_CHUNK_CAP or width[chunk] == width[a]:
+        sys.exit(f"{chunk} ran at --prefill-chunk {width[chunk]}: the band needs one under {KLD_CHUNK_CAP}, the cap on "
+                 f"a KLD capture's prefill chunk, and other than {a}'s ({width[a] or 'the default'}); use {BAND_CHUNK}")
+    kld = {"aa": {}, "band": {}, "chunk": int(width[chunk]),
            "captures": {"a": a, "b": b, "chunk": chunk}, "builds_recorded": all(kld_builds(a, b, chunk))}
     ppl = {"a": {}, "chunk": {}}
     for (r, n), (_, c), part in zip(kld_pairs(a, b), kld_pairs(a, chunk), ("short", "long")):
         kld["aa"][part] = kld_stats(r, n, f"{b} against {a}, {part}")["mean"]
         got = kld_stats(r, c, f"{chunk} against {a}, {part}")
         kld["band"][part], ppl["a"][part], ppl["chunk"][part] = got["mean"], got["ppl_ref"], got["ppl_pack"]
+    if not all(kld["band"].values()):
+        sys.exit(f"{chunk} against {a} reads KLD 0: no band, so no change could pass; check that the chunk width "
+                 "reached the capture")
     row = {"engine": eng, "bin_sha256": bins.pop(), "t": time.strftime("%F %T"), "harness": rows[0]["prov"]["harness"],
            "kld": kld, "ppl": ppl,
            "greedy_repeat": {"config": name, "runs": len(runs), "prompts": len(GREEDY), "identical": len(same),
@@ -2387,10 +2418,11 @@ if __name__ == "__main__":
     elif cmd == "check":
         check(args)
     elif cmd == "kldcompare":
-        if len(args) not in (2, 4) or (len(args) == 4 and args[2] != "--engine"):
-            sys.exit("usage: bench.py kldcompare REF NAME [--engine BUILD]  (config names, such as control and a "
-                     "candidate's; BUILD for captures that record none, such as 26.12.1-stock)")
-        kld_compare(*args[:2], *args[3:])
+        if len(args) not in (2, 5) or (len(args) == 5 and args[2] != "--engine"):
+            sys.exit("usage: bench.py kldcompare REF NAME [--engine REF_BUILD NAME_BUILD]  (config names, such as "
+                     "control and a candidate's; each capture's build, such as 26.12.1-stock, read from its "
+                     "NAME.prov.json, else from --engine)")
+        kld_compare(*args[:2], args[3:] or None)
     elif cmd == "instrument":
         instrument(args)
     elif cmd == "probe":

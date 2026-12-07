@@ -5,7 +5,7 @@ standard library only.
 
   python3 bench/test_bench.py
 """
-import contextlib, functools, io, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
+import contextlib, functools, io, json, math, os, re, shutil, signal, statistics, subprocess, sys, tempfile, time, unittest
 import urllib.request, warnings
 from pathlib import Path
 
@@ -567,33 +567,48 @@ class Prompts(unittest.TestCase):
 
 
 # A stand-in for upstream's tests/inkling2_kld.py. collect builds its request as upstream's does and writes what it
-# was given; compare logs its files beside them, fails on a pack named `bad`, and reads the pack's {"kld", "ppl"} when
-# it holds them.
+# was given; compare logs its files beside them and fails on a pack named `bad`; kl reads a position's KLD from the
+# candidate's top dict, as cap() writes it.
 FAKE_KLD = r"""
-import json, sys, urllib.request
+import json, math, statistics, sys, urllib.request
 from pathlib import Path
-if sys.argv[1] == "compare":
-    with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
-        f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
-    try:
-        got = json.loads(Path(sys.argv[3]).read_text())
-    except ValueError:
-        got = {}
-    print(f"mean KLD {got.get('kld', 0.0012):.4f} +/- 0.0001   median 0.0000   top-1 agreement 99.6%   "
-          f"ppl release 8.200 pack {got.get('ppl', 8.2):.3f}   (100 positions)")
-    sys.exit(Path(sys.argv[3]).name.startswith("bad."))
-req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
-out = sys.argv[sys.argv.index("--out") + 1]
-if "--chars" in sys.argv and Path(out).name.startswith("bad."):
-    raise SystemExit("collect failed")
-Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
+
+
+def kl(ref, cand):
+    return cand.get("k") if ref and cand else None
+
+
+def main():
+    if sys.argv[1] == "compare":
+        with open(Path(sys.argv[3]).parent / "compared.log", "a") as f:
+            f.write(" ".join(Path(a).name for a in sys.argv[2:]) + "\n")
+        a, b = (json.loads(Path(x).read_text()) for x in sys.argv[2:4])
+        k = statistics.fmean(d["top"][1]["k"] for d in b["docs"])
+        nll = lambda c: statistics.fmean(-d["logprob"][1] for d in c["docs"])
+        print(f"mean KLD {k:.4f} +/- 0.0001   median 0.0000   top-1 agreement 99.6%   "
+              f"ppl release {math.exp(nll(a)):.3f} pack {math.exp(nll(b)):.3f}   (1 positions)")
+        sys.exit(Path(sys.argv[3]).name.startswith("bad."))
+    req = urllib.request.Request("http://x/v1/completions", b"{}", {"content-type": "application/json"})
+    out = sys.argv[sys.argv.index("--out") + 1]
+    if "--chars" in sys.argv and Path(out).name.startswith("bad."):
+        raise SystemExit("collect failed")
+    Path(out).write_text(json.dumps({"argv": sys.argv[1:], "headers": dict(req.header_items())}))
+
+
+if __name__ == "__main__":
+    main()
 """
+
+
+def cap(k=0.0012, ppl=8.2):
+    """A capture of one scored position whose KLD against any reference is k, at perplexity ppl."""
+    return json.dumps({"docs": [{"tokens": [0, 1], "top": [{}, {"k": k, "t": -9.0}], "logprob": [0, -math.log(ppl)]}]})
 
 
 # A complete instrument file: A/A 0, a band of 0.015 with a perplexity shift of 8.2 to 8.22 (0.24%).
 INSTRUMENT_FILE = {"engine": "26.12.1-stock", "bin_sha256": "abc", "t": "-", "harness": "h",
-                   "kld": {"aa": {"short": 0.0, "long": 0.0}, "band": {"short": 0.015, "long": 0.015}, "chunk": "512",
-                           "captures": {"a": "aa1", "b": "aa2", "chunk": "c512"}, "builds_recorded": True},
+                   "kld": {"aa": {"short": 0.0, "long": 0.0}, "band": {"short": 0.015, "long": 0.015}, "chunk": 128,
+                           "captures": {"a": "aa1", "b": "aa2", "chunk": "c128"}, "builds_recorded": True},
                    "ppl": {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}},
                    "greedy_repeat": {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 6, "differ": []}}
 
@@ -677,12 +692,12 @@ class Kld(unittest.TestCase):
         build unless --engine names it; with one, it prints the build's A/A line after the numbers."""
         for n in ("control", "cand"):
             for part in ("short", "long"):
-                (self.d / "kld" / f"{n}.{part}.json").write_text("{}")
+                (self.d / "kld" / f"{n}.{part}.json").write_text(cap())
         with self.assertRaises(SystemExit) as e:
             b.kld_compare("control", "cand")
         self.assertIn("record no build", str(e.exception))
         with self.assertRaises(SystemExit) as e:
-            b.kld_compare("control", "cand", "26.12.1-stock")
+            b.kld_compare("control", "cand", ["26.12.1-stock"] * 2)
         self.assertIn("NO VERDICT: no instrument check for 26.12.1-stock", str(e.exception))
         self.assertFalse((self.d / "kld" / "compared.log").exists())
         self.instrumented()
@@ -703,6 +718,13 @@ class Kld(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             b.kld_compare("control", "cand")
         self.assertIn("is incomplete", str(e.exception))
+
+    def test_full_precision(self):
+        """The KLD is read at full precision, not from upstream's 4-decimal print: 4e-05 is not 0."""
+        for n, k in (("a", 0.0012), ("x", 0.00004)):
+            (self.d / "kld" / f"{n}.short.json").write_text(cap(k))
+        got = b.kld_stats(self.d / "kld" / "a.short.json", self.d / "kld" / "x.short.json", "x")
+        self.assertEqual((got["mean"], got["positions"]), (0.00004, 1))
 
     def test_band_verdict(self):
         """Within the band on KLD and perplexity is PASS-band; KLD over the band, or perplexity worse by more than
@@ -734,44 +756,61 @@ class Kld(unittest.TestCase):
         recs += [{"w": "greedy", "t": t, "text": f"a{i}" if i or t == "t1" else "b", "reasoning": ""}
                  for t in ("t1", "t2") for i in range(6)] + [{"w": "t1", "t": "t1", "text": "x", "reasoning": ""}]
         (self.d / "outputs" / "nomtp.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
-        for n, body in (("aa1", "{}"), ("aa2", '{"kld": 0.0}'), ("c512", '{"kld": 0.015, "ppl": 8.22}')):
+        for n, body in (("aa1", cap()), ("aa2", cap(0.0)), ("c128", cap(0.015, 8.22))):
             for part in ("short", "long"):
                 (self.d / "kld" / f"{n}.{part}.json").write_text(body)
-        (self.d / "kld" / "c512.prov.json").write_text(json.dumps({"prefill_chunk": "512"}))
+        (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
         saved = b.LEDGER
         b.LEDGER = self.d / "ledger.jsonl"
         try:
             b.LEDGER.write_text("".join(json.dumps(r) + "\n" for r in [void] + led))
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                b.instrument(["nomtp", "aa1", "aa2", "c512"])
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
             got = json.loads((self.d / "instrument" / "26.12.1-stock.json").read_text())
-            self.assertEqual(got["greedy_repeat"], {"config": "nomtp", "runs": 3, "prompts": 6, "identical": 5,
-                                                    "differ": [0]})
+            self.assertEqual(got["greedy_repeat"], {"config": "nomtp", "runs": 2, "prompts": 6, "identical": 5,
+                                                    "differ": [0]})  # the warm-up's block before the runs left out
             self.assertEqual(got["kld"]["aa"], {"short": 0.0, "long": 0.0})
             self.assertEqual(got["kld"]["band"], {"short": 0.015, "long": 0.015})
-            self.assertEqual(got["kld"]["chunk"], "512")
-            self.assertEqual(got["ppl"], {"a": {"short": 8.2, "long": 8.2}, "chunk": {"short": 8.22, "long": 8.22}})
+            self.assertEqual(got["kld"]["chunk"], 128)
+            self.assertAlmostEqual(got["ppl"]["a"]["long"], 8.2)
+            self.assertAlmostEqual(got["ppl"]["chunk"]["short"], 8.22)
             self.assertFalse(got["kld"]["builds_recorded"])
             self.assertIsNone(b.instrument_missing(self.d, "26.12.1-stock", ["abc"]))
-            self.assertIn("greedy 5/6 prompts repeat over 3 runs (reported, not gated)", out.getvalue())
+            self.assertIn("greedy 5/6 prompts repeat over 2 runs (reported, not gated)", out.getvalue())
+            for width, why in (("256", "needs one under 256"), (None, "needs one under 256")):
+                (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": width}))
+                with self.assertRaises(SystemExit) as e:
+                    b.instrument(["nomtp", "aa1", "aa2", "c128"])
+                self.assertIn(why, str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
+            (self.d / "kld" / "c128.prov.json").write_text(json.dumps({"prefill_chunk": "128"}))
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa1", "c512"])
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("other than aa1's (128)", str(e.exception))
+            (self.d / "kld" / "aa1.prov.json").unlink()
+            for part in ("short", "long"):
+                (self.d / "kld" / f"c128.{part}.json").write_text(cap(0.0))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
+            self.assertIn("reads KLD 0: no band", str(e.exception))
+            with self.assertRaises(SystemExit) as e:
+                b.instrument(["nomtp", "aa1", "aa1", "c128"])
             self.assertIn("must be three captures", str(e.exception))
             (self.d / "kld" / "aa1.prov.json").write_text(json.dumps({"bin_sha256": "abc"}))
             (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"bin_sha256": "def"}))
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa2", "c512"])
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
             self.assertIn("record different bin_sha256", str(e.exception))
             (self.d / "kld" / "aa2.prov.json").write_text(json.dumps({"engine": "26.12.2-stock"}))
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa2", "c512"])
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
             self.assertIn("the captures ran on 26.12.2-stock", str(e.exception))
             b.LEDGER.write_text(json.dumps(led[0]) + "\n" + json.dumps({**led[1], "prov": {"bin_sha256": "x"}}) + "\n")
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["nomtp", "aa1", "aa2", "c512"])
+                b.instrument(["nomtp", "aa1", "aa2", "c128"])
             self.assertIn("2 ledger rows on 2 binaries", str(e.exception))
             with self.assertRaises(SystemExit) as e:
-                b.instrument(["gone", "aa1", "aa2", "c512"])
+                b.instrument(["gone", "aa1", "aa2", "c128"])
             self.assertIn("0 ledger rows", str(e.exception))
         finally:
             b.LEDGER = saved
@@ -780,9 +819,9 @@ class Kld(unittest.TestCase):
         """kldcompare scores NAME against REF, short then long; a missing run or a failed compare exits by name."""
         for n in ("control", "cand", "bad"):
             for part in ("short", "long"):
-                (self.d / "kld" / f"{n}.{part}.json").write_text("{}")
+                (self.d / "kld" / f"{n}.{part}.json").write_text(cap())
         self.instrumented()
-        b.kld_compare = functools.partial(self.saved_compare, engine="26.12.1-stock")
+        b.kld_compare = functools.partial(self.saved_compare, engines=["26.12.1-stock"] * 2)
         with contextlib.redirect_stdout(io.StringIO()):
             b.kld_compare("control", "cand")
         self.assertEqual((self.d / "kld" / "compared.log").read_text().splitlines(),
