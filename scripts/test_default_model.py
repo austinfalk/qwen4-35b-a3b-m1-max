@@ -13,26 +13,32 @@ spec.loader.exec_module(cdm)
 
 SOURCE = 'THINK = ["a", "b"]\nTHINKDEF = THINK + ["c"]\nPREFILL_CHARS = {"p3k": 10600, "p10k": 36500, "p30k": 108000}\n'
 HEAD = "| " + " | ".join(cdm.COLUMNS) + " |\n|" + "---|" * len(cdm.COLUMNS) + "\n"
+SETUP = {"inkling": ("26.12.2-r6", "Inkling-2-Mini"), "qwen4": ("26.12.2-stock", "Qwen4-35B-A3B-8bit")}
 
 
-def ledger_row(model, t, rate, **kw):
-    build, pack = {"inkling": ("26.12.2-r6", "Inkling-2-Mini"), "qwen4": ("26.12.1-stock", "Qwen4-35B-A3B-8bit")}[model]
-    return {"name": "prod", "t": t, "window": "h2h", "flags": [], "thinkdef_chars_med": rate, "p3k_med": 700.0,
+def ledger_row(model, t, rate, window, **kw):
+    build, pack = SETUP[model]
+    return {"name": "prod", "t": t, "window": window, "flags": [], "thinkdef_chars_med": rate, "p3k_med": 700.0,
             "p3k_tokens": 3500, "cfg": {"argv": [f"/b/{build}/mlx-serve", "--model", f"/m/{pack}"]},
             "prov": {"harness": "abc123def456"}, **kw}
 
 
-def comparison(model, value, n=3, **kw):
-    build, pack = {"inkling": ("26.12.2-r6", "Inkling-2-Mini"), "qwen4": ("26.12.1-stock", "Qwen4-35B-A3B-8bit")}[model]
-    c = {"model": model, "metric": "thinkdef_chars_med", "unit": "chars/s", "value": str(value), "build": build,
-         "pack": pack, "effort": "default", "harness": "abc123def456", "n": str(n), "window": "h2h", "config": "prod"}
+def comparison(model, value, role="best", n=3, **kw):
+    build, pack = SETUP[model]
+    c = {"model": model, "role": role, "metric": "thinkdef_chars_med", "unit": "chars/s", "value": str(value),
+         "build": build, "pack": pack, "effort": "default", "harness": "abc123def456", "n": str(n),
+         "window": f"w-{model}" if role == "best" else "conf", "config": "prod"}
     return {**c, **kw}
 
 
-# Alternating A B B A A B: inkling at 1, 4, 5; qwen4 at 2, 3, 6.
-LEDGERS = {"inkling": [ledger_row("inkling", t, v) for t, v in (("1", 200.0), ("4", 210.0), ("5", 205.0))],
-           "qwen4": [ledger_row("qwen4", t, v) for t, v in (("2", 180.0), ("3", 182.0), ("6", 181.0))]}
+# Best runs in each model's own window, 10% apart; a confirmation window alternating A B A B, 2% apart.
+LEDGERS = {"inkling": [ledger_row("inkling", t, v, "w-inkling") for t, v in (("1", 200.0), ("2", 210.0), ("3", 205.0))]
+           + [ledger_row("inkling", t, v, "conf") for t, v in (("7", 200.0), ("9", 202.0))],
+           "qwen4": [ledger_row("qwen4", t, v, "w-qwen4") for t, v in (("4", 180.0), ("5", 182.0), ("6", 186.0))]
+           + [ledger_row("qwen4", t, v, "conf") for t, v in (("8", 197.0), ("10", 198.0))]}
 SOURCES = {(m, "abc123def456"): SOURCE for m in cdm.MODELS}
+BEST = [comparison("inkling", 205.0), comparison("qwen4", 182.0)]
+CONFIRM = [comparison("inkling", 201.0, "confirm", 2), comparison("qwen4", 197.5, "confirm", 2)]
 
 
 class Check(unittest.TestCase):
@@ -44,43 +50,52 @@ class Check(unittest.TestCase):
         cdm.table(cdm.DOC.read_text(encoding="utf-8"))
 
     def test_rows_that_hold(self):
-        self.assertEqual(self.fails([comparison("inkling", 205.0), comparison("qwen4", 181.0)]), [])
-        prefill = 700.0 * 10600 / 3500
-        rows = [comparison(m, round(prefill, 1), metric="p3k_chars_s") for m in cdm.MODELS]
+        self.assertEqual(self.fails(BEST), [])
+        self.assertEqual(self.fails(BEST + CONFIRM), [])
+        prefill = round(700.0 * 10600 / 3500, 1)
+        rows = [comparison(m, prefill, metric="p3k_chars_s") for m in cdm.MODELS]
+        rows += [comparison(m, prefill, "confirm", 2, metric="p3k_chars_s") for m in cdm.MODELS]
         self.assertEqual(self.fails(rows), [])
 
     def test_each_rule(self):
-        ok = [comparison("inkling", 205.0), comparison("qwen4", 181.0)]
         for change, why in (({"unit": "tok/s"}, "unit tok/s, not chars/s"), ({"value": "206.0"}, "the rows' median is 205.0"),
                             ({"n": "2"}, "n 2; 3 or more"), ({"n": "4"}, "3 ledger rows of prod"),
                             ({"harness": "fff"}, "0 ledger rows"), ({"effort": "low"}, "effort low"),
-                            ({"metric": "thinkdef_med"}, "not a metric of the comparison")):
-            got = self.fails([{**ok[0], **change}, ok[1]])
+                            ({"build": "26.12.1-stock"}, "both models run mlx-serve 26.12.2"),
+                            ({"metric": "thinkdef_med"}, "metric one of"), ({"role": "h2h"}, "role one of")):
+            got = self.fails([{**BEST[0], **change}, BEST[1]])
             self.assertTrue(any(why in f for f in got), (change, got))
-        self.assertIn("window h2h thinkdef_chars_med: only qwen4; the comparison needs both models",
-                      self.fails([ok[1]]))
+        self.assertIn("best thinkdef_chars_med: only qwen4; the comparison needs both models", self.fails([BEST[1]]))
 
-    def test_void_and_effort_rows(self):
+    def test_a_gap_under_the_drift_bar_needs_a_confirmation(self):
+        close = dict(LEDGERS, qwen4=[{**r, "thinkdef_chars_med": r["thinkdef_chars_med"] + 20} if r["window"] == "w-qwen4"
+                                     else r for r in LEDGERS["qwen4"]])
+        rows = [BEST[0], comparison("qwen4", 202.0)]
+        self.assertTrue(any("1.5%, under the 3.7% drift bar" in f for f in self.fails(rows, close)))
+        self.assertEqual(self.fails(rows + CONFIRM, close), [])
+
+    def test_the_confirmation_alternates(self):
+        led = dict(LEDGERS, qwen4=[{**r, "t": {"8": "11", "10": "12"}.get(r["t"], r["t"])} for r in LEDGERS["qwen4"]])
+        self.assertIn("confirm thinkdef_chars_med: the runs do not alternate A B A B", self.fails(BEST + CONFIRM, led))
+        self.assertTrue(any("one window, the same count each" in f
+                            for f in self.fails(BEST + [CONFIRM[0], {**CONFIRM[1], "window": "w-qwen4", "n": "3",
+                                                                     "value": "182.0", "role": "confirm"}])))
+
+    def test_void_effort_and_prompts(self):
         led = dict(LEDGERS, inkling=[{**LEDGERS["inkling"][0], "flags": ["IO_BUSY"]}] + LEDGERS["inkling"][1:])
-        self.assertTrue(any("void row" in f for f in self.fails([comparison("inkling", 205.0)], led)))
+        self.assertTrue(any("void row" in f for f in self.fails(BEST, led)))
         led = dict(LEDGERS, qwen4=[{**r, "panel_effort": {"thinkdef": "low"}} for r in LEDGERS["qwen4"]])
-        self.assertTrue(any("sent effort low" in f for f in self.fails([comparison("qwen4", 181.0)], led)))
+        self.assertTrue(any("sent effort low" in f for f in self.fails(BEST, led)))
         led = dict(LEDGERS, qwen4=[{**r, "panel_effort": {"thinkdef": None}} for r in LEDGERS["qwen4"]])
-        self.assertEqual(self.fails([comparison("inkling", 205.0), comparison("qwen4", 181.0)], led), [])
-
-    def test_alternation_counts_and_prompts(self):
-        led = dict(LEDGERS, qwen4=[{**r, "t": t} for r, t in zip(LEDGERS["qwen4"], ("7", "8", "9"))])
-        self.assertTrue(any("3 runs of one model in a row" in f
-                            for f in self.fails([comparison("inkling", 205.0), comparison("qwen4", 181.0)], led)))
+        self.assertEqual(self.fails(BEST, led), [])
         src = {**SOURCES, ("qwen4", "abc123def456"): SOURCE.replace('["c"]', '["d"]')}
-        self.assertIn("window h2h thinkdef_chars_med: the harnesses' THINKDEF differ",
-                      self.fails([comparison("inkling", 205.0), comparison("qwen4", 181.0)], sources=src))
+        self.assertIn("best thinkdef_chars_med: the harnesses' THINKDEF differ", self.fails(BEST, sources=src))
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
             doc = d / "doc.md"
-            doc.write_text("## The comparison\n\n" + HEAD + "| " + " | ".join(comparison("inkling", 205.0).values())
+            doc.write_text("## The comparison\n\n" + HEAD + "| " + " | ".join(BEST[0].values())
                            + " |\n\n<!-- end of comparison -->\n")
             (d / "led.jsonl").write_text("".join(json.dumps(r) + "\n" for r in LEDGERS["inkling"]))
             with contextlib.redirect_stdout(io.StringIO()) as out:

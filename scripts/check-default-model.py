@@ -11,14 +11,18 @@ from pathlib import Path
 
 DOC = Path(__file__).resolve().parent.parent / "docs" / "default-model.md"
 MODELS = ("inkling", "qwen4")
-COLUMNS = ["model", "metric", "unit", "value", "build", "pack", "effort", "harness", "n", "window", "config"]
+COLUMNS = ["model", "role", "metric", "unit", "value", "build", "pack", "effort", "harness", "n", "window", "config"]
 PREFILL = ("p3k", "p10k", "p30k")
 # metric: (unit, the workload it comes from, its value in a ledger row, given the harness's PREFILL_CHARS)
 METRICS = {"thinkdef_chars_med": ("chars/s", "thinkdef", lambda r, chars: r["thinkdef_chars_med"])}
 METRICS.update({f"{k}_chars_s": ("chars/s", "prefill", lambda r, chars, k=k: r[f"{k}_med"] * chars[k] / r[f"{k}_tokens"])
                 for k in PREFILL})
 VOID = {"ON_BATTERY", "VIDEO_ENCODING", "BACKUP_RUNNING", "IO_BUSY", "GPU_FAULT"}
-MAX_RUN = 2  # the longest run of one model the alternation allows: A B B A
+BUILD = "26.12.2"  # the mlx-serve release both models run: a binary's folder starts with it
+# The drift of one setup between windows: Inkling 2 Mini's c2 and c4 aggregates, about 3.7% (the Inkling repo's
+# ledger). Best rows of two models that differ by less on a metric need a confirmation window for it.
+DRIFT_BAR = 0.037
+MIN_N = {"best": 3, "confirm": 2}
 
 
 def table(text):
@@ -73,20 +77,20 @@ def check(rows, ledgers, sources):
     """FAIL lines for the comparison rows, against ledgers {model: [row]} and sources {(model, commit): text}."""
     fails, chosen = [], {}
     for c in rows:
-        where = f"{c['model']} {c['metric']}"
-        if c["model"] not in MODELS:
-            fails.append(f"{where}: model is one of {', '.join(MODELS)}")
-            continue
-        if c["metric"] not in METRICS:
-            fails.append(f"{where}: not a metric of the comparison: {', '.join(METRICS)}")
+        where = f"{c['model']} {c['role']} {c['metric']}"
+        if c["model"] not in MODELS or c["role"] not in MIN_N or c["metric"] not in METRICS:
+            fails.append(f"{where}: model is one of {', '.join(MODELS)}, role one of {', '.join(MIN_N)}, metric one "
+                         f"of {', '.join(METRICS)}")
             continue
         unit, workload, read = METRICS[c["metric"]]
         if c["unit"] != unit:
             fails.append(f"{where}: unit {c['unit']}, not {unit}")
         if c["effort"] != "default":
             fails.append(f"{where}: effort {c['effort']}; the comparison's workloads send none (default)")
-        if not c["n"].isdigit() or int(c["n"]) < 3:
-            fails.append(f"{where}: n {c['n']}; 3 or more")
+        if not c["build"].startswith(BUILD):
+            fails.append(f"{where}: build {c['build']}; both models run mlx-serve {BUILD}")
+        if not c["n"].isdigit() or int(c["n"]) < MIN_N[c["role"]]:
+            fails.append(f"{where}: n {c['n']}; {MIN_N[c['role']]} or more")
             continue
         got = [r for r in ledgers.get(c["model"], []) if r.get("name") == c["config"]
                and series(r) == (c["build"], c["pack"], c["harness"]) and r.get("window", c["window"]) == c["window"]]
@@ -112,24 +116,30 @@ def check(rows, ledgers, sources):
         sent = {effort_of(r, workload) for r in got} - {None}
         if sent - {"default"}:
             fails.append(f"{where}: the rows sent effort {', '.join(sorted(sent))}")
-        chosen.setdefault((c["window"], c["metric"]), {})[c["model"]] = (got, consts)
-    for (window, metric), by in chosen.items():
+        chosen.setdefault((c["role"], c["metric"]), {}).setdefault(c["model"], []).append((c["window"], v, got, consts))
+    for (role, metric), by in chosen.items():
         if set(by) != set(MODELS):
-            fails.append(f"window {window} {metric}: only {', '.join(sorted(by))}; the comparison needs both models")
+            fails.append(f"{role} {metric}: only {', '.join(sorted(by))}; the comparison needs both models")
             continue
-        (a, ca), (b, cb) = by[MODELS[0]], by[MODELS[1]]
-        if len(a) != len(b):
-            fails.append(f"window {window} {metric}: {len(a)} runs of {MODELS[0]}, {len(b)} of {MODELS[1]}")
+        if any(len(v) > 1 for v in by.values()):
+            fails.append(f"{role} {metric}: one row a model")
+            continue
+        (wa, va, a, ca), (wb, vb, b, cb) = by[MODELS[0]][0], by[MODELS[1]][0]
         for k in ("THINKDEF", "PREFILL_CHARS"):
             if ca[k] != cb[k]:
-                fails.append(f"window {window} {metric}: the harnesses' {k} differ")
+                fails.append(f"{role} {metric}: the harnesses' {k} differ")
+        if role == "best":
+            gap = abs(va / vb - 1) if vb else 0.0
+            if gap < DRIFT_BAR and ("confirm", metric) not in chosen:
+                fails.append(f"best {metric}: the models differ by {gap:.1%}, under the {DRIFT_BAR:.1%} drift bar; "
+                             "confirm it in an alternating window (role confirm)")
+            continue
+        if wa != wb or len(a) != len(b):
+            fails.append(f"confirm {metric}: {len(a)} runs of {MODELS[0]} in {wa}, {len(b)} of {MODELS[1]} in {wb}; "
+                         "one window, the same count each")
         order = [m for _, m in sorted([(r["t"], MODELS[0]) for r in a] + [(r["t"], MODELS[1]) for r in b])]
-        run = longest = 1
-        for x, y in zip(order, order[1:]):
-            run = run + 1 if x == y else 1
-            longest = max(longest, run)
-        if longest > MAX_RUN:
-            fails.append(f"window {window} {metric}: {longest} runs of one model in a row; alternate, A B B A")
+        if any(x == y for x, y in zip(order, order[1:])):
+            fails.append(f"confirm {metric}: the runs do not alternate A B A B")
     return fails
 
 
