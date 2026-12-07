@@ -215,6 +215,17 @@ none): the tok/s or mechanism metrics the change is for.
   reads `PROVISIONAL (would be KEEP)` and so on: nothing is kept or
   rejected on another model's noise.
 
+**The instrument.** Before a build's numbers decide anything, check it
+against itself: two KLD captures of one config (`kld:A` and `kld:B`) and
+two or more runs of one config, then `bench.py instrument GREEDY A B`.
+It writes `out/instrument/BUILD.json`: how many greedy answers repeat
+exactly, and the A/A KLD and top-1 agreement. Without it for a row's
+build, `compare` gives `VERDICT NONE`, `kldcompare` prints no numbers,
+and a gate that passes prints `NO VERDICT` (a fail still fails). With it,
+each prints the build's A/A line: a change at or under it is the
+instrument's own. A `kld` capture records its build in `NAME.prov.json`;
+for one from before, `kldcompare REF NAME --engine BUILD` names it.
+
 **The noise.** `NOISE` in `bench.py`, and the table below, are this
 repo's: `bench.py noise` over the 6 control runs of window w1b
 (2026-12-05, stock 26.12.1, the original pack at release defaults). A 112

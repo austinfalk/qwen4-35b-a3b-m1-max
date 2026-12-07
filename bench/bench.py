@@ -13,7 +13,10 @@ only. Run it inside bench/window.sh, which stops any production server first and
   python3 bench/bench.py seedcheck CONFIG one sampled request twice with a fixed seed, twice without: is seed honoured?
   python3 bench/bench.py kld CONFIG       teacher-forced top-20 logprobs over the frozen corpus, with upstream's
                                           tests/inkling2_kld.py, into out/kld/NAME.short.json and NAME.long.json
-  python3 bench/bench.py kldcompare REF NAME   KLD and top-1 agreement of NAME's logprobs against REF's, both kld runs
+  python3 bench/bench.py kldcompare REF NAME [--engine BUILD]   KLD and top-1 agreement of NAME's logprobs against
+                                          REF's, both kld runs, once the build has an instrument check
+  python3 bench/bench.py instrument GREEDY A B   is one build repeatable: GREEDY's runs' greedy answers, and KLD
+                                          captures A and B of one config; writes out/instrument/BUILD.json
   python3 bench/bench.py kvmem CONFIG     KV bytes a token of context, from the GPU's in-use memory idle and after
                                           one session of ~64K and then ~128K tokens, less to fit the server's context
   python3 bench/bench.py probe            this GPU's FP16 matmul peak and read bandwidth (bench/probe.py, MLX_PY)
@@ -1025,7 +1028,7 @@ def run(cfg, scored=True):
                             "gen_s": round(r["gen_s"] or 0, 3), "reasoning_chars": len(r["reasoning"]), "ok": ok,
                             "finish": r["finish"], "odd": odd})
                 with open(OUT / "outputs" / f"{name}.jsonl", "a") as f:
-                    f.write(json.dumps({"w": key_, "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
+                    f.write(json.dumps({"w": key_, "t": res["t"], "text": r["text"], "reasoning": r["reasoning"]}) + "\n")
             res[key_] = out
             res[key_ + "_med"] = round(statistics.median(x["decode"] for x in out), 1)
             gen = sum(x["gen_s"] for x in out)  # every token over every second: a cut-off answer weighs its length
@@ -1408,6 +1411,13 @@ def compare(args):
     note = seed_note({Path(l).parent for l in ledgers})
     if note:
         print(note)
+    out = Path(ledgers[-1]).parent
+    builds = sorted({e for r in ctrl + cand for e in [engine((r.get("cfg") or {}).get("argv"))] if e})
+    missing = [w for e in builds for w in [instrument_missing(out, e)] if w]
+    print("\n".join([f"no verdict: {w}" for w in missing] + [instrument_line(out, e) for e in builds
+                                                             if not instrument_missing(out, e)]))
+    if missing:
+        verdict = "NONE: a build has no instrument check"
     print("VERDICT", verdict)
 
 
@@ -1761,6 +1771,10 @@ def gate_step(cfg, path, fns):
         f.seek(start)
         rows = [json.loads(l) for l in f if l.strip()]
     summary = gate_summary(rows)
+    why = instrument_missing(OUT, engine(cfg["argv"]))
+    if why:  # an unchecked instrument certifies no pass; a fail stays a fail
+        summary = [(label, ok, f"NO VERDICT {line[5:]} ({why})" if line.startswith("PASS ") else line)
+                   for label, ok, line in summary]
     for _, _, line in summary:
         print(line, flush=True)
     log("GATES_DONE", cfg["name"], "->", path.relative_to(REPO))
@@ -1889,6 +1903,7 @@ def kld(cfg):
     (OUT / "kld").mkdir(parents=True, exist_ok=True)
     short.unlink(missing_ok=True)
     long.unlink(missing_ok=True)
+    (OUT / "kld" / f"{cfg['name']}.prov.json").write_text(json.dumps({"engine": engine(cfg["argv"]), **provenance(cfg)}))
     serve(cfg)
     try:
         kld_collect(short, [])
@@ -1899,18 +1914,122 @@ def kld(cfg):
         f"{cfg['name']}")
 
 
-def kld_compare(ref, name):
-    """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long."""
+def kld_pairs(ref, name):
+    """The short and the long captures of REF and NAME, or exit naming the ones missing."""
     if not KLD_PY.is_file():
         sys.exit(f"no {KLD_PY}: sh bench/build.sh clones mlx-serve's source there")
     pairs = [(OUT / "kld" / f"{ref}.{part}.json", OUT / "kld" / f"{name}.{part}.json") for part in ("short", "long")]
     gone = [str(p) for pair in pairs for p in pair if not p.exists()]
     if gone:
         sys.exit(f"no {', '.join(gone)}: run kld:CONFIG for {ref} and for {name} first")
+    return pairs
+
+
+def kld_builds(*names):
+    """The binaries' folders the captures record (kld writes NAME.prov.json beside them), one per capture or None."""
+    out = []
+    for n in names:
+        p = OUT / "kld" / f"{n}.prov.json"
+        out.append(json.loads(p.read_text()).get("engine") if p.is_file() else None)
+    return out
+
+
+def kld_compare(ref, name, engine=None):
+    """Upstream's compare of NAME's logprobs against REF's, two kld runs of the same corpus: short, then long. Only
+    with an instrument check for the build: the captures' own, or ENGINE for captures that record none."""
+    pairs = kld_pairs(ref, name)
+    engines = {e for e in kld_builds(ref, name) if e} | ({engine} if engine else set())
+    if not engines:
+        sys.exit(f"{ref} and {name} record no build (captured before kld wrote NAME.prov.json): name it, "
+                 "bench.py kldcompare REF NAME --engine BUILD")
+    why = [w for e in sorted(engines) for w in [instrument_missing(OUT, e)] if w]
+    if why:
+        sys.exit("no verdict: " + "; ".join(why))
     for (r, n), part in zip(pairs, ("short", "long")):
         print(f"{name} against {ref}, {part}:", flush=True)
         if subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(r), str(n)]).returncode:
             sys.exit(f"compare failed: {name} against {ref}, {part}")
+    for e in sorted(engines):
+        print(instrument_line(OUT, e))
+
+
+# ---------------------------------------------------------------- the instrument: is one build repeatable?
+
+KLD_LINE = re.compile(r"mean KLD ([\d.]+) \+/- ([\d.]+)\s+median ([\d.]+)\s+top-1 agreement ([\d.]+)%.*\((\d+) positions\)")
+
+
+def engine(argv):
+    """A build's name: the folder its binary is in, such as 26.12.1-stock."""
+    return Path(argv[0]).parent.name if argv else None
+
+
+def instrument_missing(out, eng):
+    """Why there is no instrument check for build ENG under out/instrument, or None."""
+    return None if (Path(out) / "instrument" / f"{eng}.json").is_file() else \
+        f"no instrument check for {eng}: run bench.py instrument on two control KLD captures and a greedy repeat on it"
+
+
+def instrument_line(out, eng):
+    """The instrument check for ENG, as one line: how far one build differs from itself."""
+    r = json.loads((Path(out) / "instrument" / f"{eng}.json").read_text())
+    g, k = r["greedy"], r["kld"]
+    return (f"instrument {eng} ({r['t']}): greedy {g['identical']}/{g['prompts']} prompts identical over {g['runs']} runs; "
+            f"A/A {k['ref']} vs {k['name']}: KLD short {k['short']['mean']:.4f}, long {k['long']['mean']:.4f}, top-1 "
+            f"{k['short']['top1']:.1f}% and {k['long']['top1']:.1f}%; a change at or under these is the instrument's own")
+
+
+def greedy_runs(name, rows):
+    """The greedy answers of NAME's runs in out/outputs, one list of (text, reasoning) a run. Records with `t` are
+    the runs of the ledger rows given; older ones come in blocks of the panel's greedy prompts, in order."""
+    recs = [json.loads(l) for l in open(OUT / "outputs" / f"{name}.jsonl") if l.strip()]
+    recs = [x for x in recs if x["w"] == "greedy"]
+    times, runs, old = {r["t"] for r in rows}, {}, []
+    for x in recs:
+        if "t" in x:
+            if x["t"] in times:
+                runs.setdefault(x["t"], []).append((x["text"], x["reasoning"]))
+        else:
+            old.append((x["text"], x["reasoning"]))
+    if len(old) % len(GREEDY):
+        sys.exit(f"outputs/{name}.jsonl holds {len(old)} greedy answers without a run time, not whole runs of {len(GREEDY)}")
+    return list(runs.values()) + [old[i:i + len(GREEDY)] for i in range(0, len(old), len(GREEDY))]
+
+
+def instrument(args):
+    """Is one build repeatable? GREEDY's runs (a config's name in the ledger, all on one binary) must give the same
+    greedy answers, and two KLD captures of one config, A and B, measure the build's KLD against itself. Writes
+    out/instrument/BUILD.json, which compare, kldcompare and the gates need before they give a verdict."""
+    if len(args) != 3:
+        sys.exit("usage: bench.py instrument GREEDY A B  (GREEDY a config's name with 2 or more runs in the ledger; A "
+                 "and B two kld captures of one config on the same build)")
+    name, a, b = args
+    rows = [r for r in map(json.loads, open(LEDGER)) if r["name"] == name]
+    bins = {(r.get("prov") or {}).get("bin_sha256") for r in rows}
+    if len(rows) < 2 or len(bins) != 1:
+        sys.exit(f"{name}: {len(rows)} ledger rows on {len(bins)} binaries; the repeat needs 2 or more on one")
+    eng = engine(rows[0]["cfg"]["argv"])
+    other = [e for e in kld_builds(a, b) if e and e != eng]
+    if other:
+        sys.exit(f"the captures ran on {', '.join(other)}, not {eng}, the build of {name}'s runs")
+    runs = greedy_runs(name, rows)
+    if len(runs) < 2:
+        sys.exit(f"outputs/{name}.jsonl holds {len(runs)} run(s) of greedy answers; the repeat needs 2 or more")
+    same = [i for i in range(len(GREEDY)) if len({run[i] for run in runs}) == 1]
+    kld = {"ref": a, "name": b, "builds_recorded": all(kld_builds(a, b))}
+    for (r, n), part in zip(kld_pairs(a, b), ("short", "long")):
+        got = subprocess.run([sys.executable, "-I", str(KLD_PY), "compare", str(r), str(n)], capture_output=True,
+                             text=True)
+        m = KLD_LINE.search(got.stdout)
+        if got.returncode or not m:
+            sys.exit(f"compare failed: {b} against {a}, {part}: {got.stderr.strip()[-300:]}")
+        kld[part] = dict(zip(("mean", "se", "median", "top1", "positions"), map(float, m.groups())))
+    row = {"engine": eng, "bin_sha256": bins.pop(), "t": time.strftime("%F %T"),
+           "harness": rows[0]["prov"]["harness"],
+           "greedy": {"name": name, "runs": len(runs), "prompts": len(GREEDY), "identical": len(same),
+                      "differ": [i for i in range(len(GREEDY)) if i not in same]}, "kld": kld}
+    (OUT / "instrument").mkdir(exist_ok=True)
+    (OUT / "instrument" / f"{eng}.json").write_text(json.dumps(row, indent=1) + "\n")
+    print(instrument_line(OUT, eng))
 
 
 # ---------------------------------------------------------------- memory: KV bytes a token of context
@@ -2194,9 +2313,12 @@ if __name__ == "__main__":
     elif cmd == "check":
         check(args)
     elif cmd == "kldcompare":
-        if len(args) != 2:
-            sys.exit("usage: bench.py kldcompare REF NAME  (config names, such as control and a candidate's)")
-        kld_compare(*args)
+        if len(args) not in (2, 4) or (len(args) == 4 and args[2] != "--engine"):
+            sys.exit("usage: bench.py kldcompare REF NAME [--engine BUILD]  (config names, such as control and a "
+                     "candidate's; BUILD for captures that record none, such as 26.12.1-stock)")
+        kld_compare(*args[:2], *args[3:])
+    elif cmd == "instrument":
+        instrument(args)
     elif cmd == "probe":
         step("probe")
     elif cmd == "step":
