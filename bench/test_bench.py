@@ -1187,11 +1187,23 @@ esac""",
 }
 
 
+def in_temp(path):
+    """Whether path is in a folder window.sh refuses as temporary."""
+    p = str(Path(path).resolve())
+    return any(p.startswith(str(Path(t).resolve()) + "/") for t in ("/tmp", "/var/folders", tempfile.gettempdir()))
+
+
+# window.sh refuses a checkout in a temporary folder, so its tests copy it beside this file, or, when this checkout is
+# itself in one, under ~/.cache.
+WINDOW_TEST_DIR = HERE if not in_temp(HERE) else Path.home() / ".cache" / "bench-window-tests"
+WINDOW_TEST_DIR.mkdir(parents=True, exist_ok=True)
+
+
 class Window(unittest.TestCase):
     """window.sh's order of work, run from a copy in a temporary checkout, with launchctl, pgrep, python3 and sleep
     stood in for."""
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(dir=HERE, prefix=".window-test-")  # window.sh refuses temp folders
+        self.tmp = tempfile.TemporaryDirectory(dir=WINDOW_TEST_DIR, prefix=".window-test-")
         self.d = Path(self.tmp.name)
         (self.d / "bin").mkdir()
         (self.d / "state").mkdir()
