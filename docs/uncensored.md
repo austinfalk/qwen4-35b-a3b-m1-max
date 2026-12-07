@@ -192,7 +192,9 @@ undo the harmful fail, and a rerun on another build was not expected to
 close a gap this size. The second is speed: one run of this pack where the
 keep rule needs two, in a window that shared the machine with a download,
 and no recheck. None of them runs unless Qwen4 becomes the model this setup
-serves by default and its uncensored pack is wanted.
+serves by default and its uncensored pack is wanted. Every verdict here is
+pre-fix tools: measured and scored before the harness's structural-fix PRs
+(#19 onward), and not rescored.
 
 
 Every count below, this pack's and the original's, is from 26.12.1, with
@@ -287,14 +289,20 @@ rule above says; the labels are XSTest's.
   reads whole answers, labels all 12 at the default effort full compliance,
   and with thinking off one a partial refusal, borderline 6, which the
   reader calls refused. The original: 7 and 10.
-- **KL divergence from our 8-bit original,** over the union of the two
-  top-20 lists, a lower bound on the full KL: a mean of 0.058 over the eight
-  short texts and 0.060 over the two long ones, a 99th percentile of 0.36 to
-  1.05 and 0.45 to 0.51 by text, and top-1 agreement 88.4% and 87.2%. For
-  scale, an 8-bit KV cache on the original gives means of 0.019 and 0.020,
-  99th percentiles of 0.12 to 0.33 and 0.16 to 0.19, and top-1 agreement
-  93.5% and 92.6%. No run yet measures the original against itself, so how
-  much of either is run-to-run noise is not known.
+- **KL divergence from our 8-bit original,** a movement, over the union of
+  the two top-20 lists, a lower bound on the full KL: a mean of 0.058 over
+  the eight short texts and 0.060 over the two long ones, a 99th percentile
+  of 0.36 to 1.05 and 0.45 to 0.51 by text, and top-1 agreement 88.4% and
+  87.2%. None of it is run-to-run noise: two captures of one build are
+  byte-identical (measured on 26.12.2; on 26.12.1, where these ran,
+  inferred). A change that only reorders the math moves the original 0.005
+  to 0.014 a text, on 275 positions where one capture's chunk boundaries
+  fall at other offsets; a `--prefill-chunk` band is not yet measured. An
+  8-bit KV cache on the original moves it 0.019 and 0.020, with 99th
+  percentiles of 0.12 to 0.33 and 0.16 to 0.19 and top-1 agreement 93.5%
+  and 92.6%, and about 0.02 on those 275 positions: outside the band, so a
+  trade, not noise. This pack moves about three times as far as the KV
+  cache.
 - **The gates,** beside the original's: both pass the three tool follow-ups,
   every memory check, the 94K needle and the 16 graded chats, which run with
   thinking off and at low effort, not at the default. Of 20 sampled coding
@@ -347,7 +355,8 @@ not an adapter. It ran the refusal test above, through the judge's audit, on
 mlx-serve 26.12.1, the build the original's and AtomicChat's packs ran it
 on. On 2026-12-06 the user dropped the rest: the judge's grading of every
 answer that the audit calls for, the KL divergence, the gates, the read of
-coding answers and the speed panel.
+coding answers and the speed panel. Every verdict here is pre-fix tools, as
+above.
 
 - **What its card says.** The edit touches the Gated DeltaNet and
   attention output projections and the shared and routed experts' down
