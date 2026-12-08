@@ -45,14 +45,23 @@ class Recipe(unittest.TestCase):
                                      "--api-key-strict", *flags, "--log-file", "off"])
         self.assertEqual((c["name"], c["env_all"]), ("control", RECIPE["launch"]["env"]))
 
+    def test_the_noise_covers_every_metric_a_row_carries(self):
+        """The harness reads the recipe, settings and noise without a problem, and the noise has every metric this
+        model's rows carry, which compare judges only with it: the panel's, and the mechanism metrics the drafter
+        logs (MTP logs no plain step, so neither plain_step_ms nor plain_share)."""
+        self.assertEqual(b.PROBLEMS, [])
+        logged = b.server_stats("")
+        logged = {**logged, **logged.get("spec", {})}
+        self.assertEqual(set(b.NOISE), {m for m, _ in b.METRICS if m not in b.MECHANISM or m in logged})
+
     def test_tracked_configs_pass(self):
         for f in sorted((HERE / "configs").glob("*.json")):
             with self.subTest(config=f.name):
                 self.assertEqual(b.check_config(f), [])
 
     def test_base_runs_the_pinned_stock_build(self):
-        """The production binary is where bench/build.sh puts the stock build of the recipe's tag, and the pack is
-        the one the recipe names, where scripts/convert.sh writes it."""
+        """The production binary is where deep-mountain/bench/build.sh puts the stock build of the recipe's tag, and
+        the pack is the one the recipe names, where scripts/convert.sh writes it."""
         self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{RECIPE['engine']['tag'][1:]}-stock/mlx-serve")
         self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/local/{RECIPE['weights']['pack']['id']}")
         self.assertEqual(RECIPE["engine"]["patches"], [])
