@@ -38,8 +38,11 @@ MLXLM_COMMIT=9e1accb772d078c8702a5173b0ba4dfc3d50d030
 # mlx-lm imports transformers when it loads and asks only for >=5.7.0: pinned
 # so a new release cannot break the converter.
 TRANSFORMERS_VERSION=5.26.0
-# Upstream's 8-bit pack, converted the same way: scripts/verify-pack.py compares
-# ours with it, tensor by tensor, by range requests. Never downloaded whole.
+# Upstream's 8-bit pack, converted the same way: the pack recipe.json serves
+# (config/model-pack.sha256 lists its files), and the one scripts/verify-pack.py
+# compares a local conversion with, tensor by tensor, by range requests. Our
+# conversion differed from it only in model-mtp.safetensors's header, whose
+# tensors are byte-identical; the local copy now holds upstream's file.
 UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
 UPSTREAM_PACK_REVISION=c52b29abfbdc0d25185529f6d19aa3808c6ea69e
 

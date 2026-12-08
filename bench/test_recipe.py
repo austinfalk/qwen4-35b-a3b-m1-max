@@ -5,7 +5,7 @@ launch. No server, no GPU, standard library only. Run from the repo's top level,
 
   python3 bench/test_recipe.py
 """
-import hashlib, json, os, re, subprocess, sys, tempfile, unittest
+import json, os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,10 +35,6 @@ def sh_vars(script, *names):
                           str(REPO / script)], capture_output=True, text=True, check=True,
                          env=dict(os.environ, LLM_REPO=str(REPO))).stdout
     return dict(zip(names, out.splitlines()))
-
-
-def sha256(path):
-    return hashlib.sha256((REPO / path).read_bytes()).hexdigest()
 
 
 class Recipe(unittest.TestCase):
@@ -83,44 +79,40 @@ class Recipe(unittest.TestCase):
                 self.assertEqual(b.check_config(f), [])
 
     def test_base_runs_the_pinned_stock_build(self):
-        """The production binary is where deep-mountain/bench/build.sh puts the stock build of the recipe's tag, and
-        the pack is the one the recipe names, where scripts/convert.sh writes it."""
+        """The production binary is where deep-mountain/bench/build.sh puts the stock build of the recipe's tag."""
         self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{RECIPE['engine']['tag'][1:]}-stock/mlx-serve")
-        self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/local/{RECIPE['weights']['pack']['id']}")
         self.assertEqual(RECIPE["engine"]["patches"], [])
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,
-        its downloads, the release, and the converter's pins and script for the pack."""
+        its downloads, the release, and the pack, upstream's at its pinned revision, whose manifest names it."""
         p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
-                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "MLX_VERSION",
-                    "MLXLM_GIT", "MLXLM_COMMIT", "TRANSFORMERS_VERSION")
+                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "UPSTREAM_PACK_REPO",
+                    "UPSTREAM_PACK_REVISION")
         e = RECIPE["engine"]
         self.assertEqual((e["git"], e["tag"], e["commit"]), (p["MLX_SERVE_GIT"], p["MLX_SERVE_TAG"], p["MLX_SERVE_COMMIT"]))
         self.assertEqual(e["deps"]["zig"], {"version": p["ZIG_VERSION"], "sha256": p["ZIG_SHA256"]})
         self.assertEqual(e["deps"]["libllama"]["sha256"], p["LLAMA_DYLIB_SHA256"])
         w = RECIPE["weights"]
         self.assertEqual(w["source"]["ref"], f"{p['LLM_SOURCE_REPO']}@{p['LLM_SOURCE_REVISION']}")
-        self.assertEqual(w["pack"]["convert"], {"release": p["LLM_SOURCE_REVISION"], "mlx": p["MLX_VERSION"],
-                                                "mlx_lm": p["MLXLM_COMMIT"], "mlx_lm_git": p["MLXLM_GIT"],
-                                                "transformers": p["TRANSFORMERS_VERSION"],
-                                                "scripts_sha256": sha256("scripts/convert.py")})
+        pack = (p["UPSTREAM_PACK_REPO"], p["UPSTREAM_PACK_REVISION"])
+        self.assertEqual(w["pack"], {"ref": "@".join(pack), "manifest": "config/model-pack.sha256"})
+        self.assertTrue((REPO / w["pack"]["manifest"]).read_text().startswith("# {} at {}: ".format(*pack)))
 
     def test_watched_revisions_are_the_pins(self):
         """deep-mountain/bench/watch.sh reports a new revision of each Hugging Face repo pinned outside the recipe's
-        weights: upstream's 8-bit pack, which verify-pack.py compares ours with, and AtomicChat's adapter."""
-        p = sh_vars("scripts/pins.sh", "UPSTREAM_PACK_REPO", "UPSTREAM_PACK_REVISION", "ADAPTER_AC_REPO",
-                    "ADAPTER_AC_REVISION")
-        self.assertEqual(SETTINGS["watch"]["hf"], {p["UPSTREAM_PACK_REPO"]: p["UPSTREAM_PACK_REVISION"],
-                                                   p["ADAPTER_AC_REPO"]: p["ADAPTER_AC_REVISION"]})
+        weights, which it reads there (the release and upstream's pack): AtomicChat's adapter, which the uncensored
+        pack is built from."""
+        p = sh_vars("scripts/pins.sh", "ADAPTER_AC_REPO", "ADAPTER_AC_REVISION")
+        self.assertEqual(SETTINGS["watch"]["hf"], {p["ADAPTER_AC_REPO"]: p["ADAPTER_AC_REVISION"]})
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The production binary and pack, the corpus's source tree, the lock and probe's python (scripts/convert.sh's
-        venv) are the paths lib.sh's scripts use."""
+        """The production binary and pack (upstream's, kept where scripts/convert.sh wrote the original), the corpus's
+        source tree, the lock and probe's python (scripts/convert.sh's venv) are the paths lib.sh's scripts use."""
         v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "MODELS", "GPU_LOCK")
         self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
-        self.assertEqual(f"{v['MODELS']}/local/{RECIPE['weights']['pack']['id']}", os.path.expanduser(SETTINGS["pack"]))
+        self.assertEqual(f"{v['MODELS']}/local/Qwen4-35B-A3B-8bit", os.path.expanduser(SETTINGS["pack"]))
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
         self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())

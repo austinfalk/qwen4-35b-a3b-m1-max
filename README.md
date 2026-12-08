@@ -12,9 +12,9 @@ This repository is a sibling of `inkling-2-mini-m1-max`, which serves Inkling
 2 Mini on the same kind of Mac and sets up the machine itself (Tailscale, the
 API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
 
-**Status:** the study is starting. The 8-bit pack is converted
-(`config/model-pack.sha256`) and only bench windows serve it: nothing here
-runs in production yet.
+**Status:** the study is starting. The 8-bit pack is upstream's published
+one (`config/model-pack.sha256`), and only bench windows serve it: nothing
+here runs in production yet.
 
 ## Downloads
 
@@ -45,9 +45,18 @@ scripts never print it.
 
 ## Packs
 
-`sh scripts/convert.sh` converts the release into the 8-bit pack at
-`~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit`, and `sh scripts/convert.sh
-atomicchat` merges AtomicChat's adapter first into
+The pack `recipe.json` serves is upstream's
+[ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit)
+at `c52b29ab`, kept at `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit` and
+checked against `config/model-pack.sha256`, whose header gives the command.
+That folder held this repo's own conversion until 2026-12-08, when
+upstream's `model-mtp.safetensors`, `README.md` and `.gitattributes` replaced
+its own. The MTP file was the only one that differed, and only in its header:
+its 70 tensors are byte-identical, and the header's metadata names no format.
+`sh scripts/convert.sh` still converts the release into that folder, so
+running it would replace upstream's pack with a local conversion.
+
+`sh scripts/convert.sh atomicchat` merges AtomicChat's adapter first into
 `~/.mlx-serve/models/local/Qwen4-35B-A3B-Uncensored-8bit`. `sh
 scripts/convert.sh obliterated` converts OBLITERATUS's edited weights, a
 comparison, into `~/.mlx-serve/models/local/Qwen4-35B-A3B-Obliterated-8bit`

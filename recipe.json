@@ -29,25 +29,15 @@
       "manifest": "config/model-source.sha256"
     },
     "pack": {
-      "id": "Qwen4-35B-A3B-8bit",
-      "make": "scripts/convert.sh",
-      "manifest": "config/model-pack.sha256",
-      "manifest_sha256": "f57fef8231b0ef0ffec8398e19d259fa99642b170bcc87d12591fd071b9e0a26",
-      "convert": {
-        "release": "849378c8db0d4537b7c6731738147378729d8920",
-        "mlx": "0.32.5",
-        "mlx_lm": "9e1accb772d078c8702a5173b0ba4dfc3d50d030",
-        "mlx_lm_git": "https://github.com/jundot/mlx-lm",
-        "transformers": "5.26.0",
-        "scripts_sha256": "1c89d285c149520c36ece62b3fc630947f9f406670a68bc788a4507eefbc92bf"
-      }
+      "ref": "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit@c52b29abfbdc0d25185529f6d19aa3808c6ea69e",
+      "manifest": "config/model-pack.sha256"
     }
   },
   "launch": {
     "args": {},
     "env": {}
   },
-  "launch_sha256": "2ab1ea0b391af52d6a54ada5caa058f99b12a3e64f265f57eedbc4063e2e76bb",
+  "launch_sha256": "91587c4925023781a82ab94e47327f456ccd03a3ec7f671228a7b918763519f2",
   "needs": null,
   "bench": {
     "series": "qwen4",

@@ -170,7 +170,6 @@
   "watch": {
     "match": "qwen4|mtp|m1|sampl|fix",
     "hf": {
-      "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit": "c52b29abfbdc0d25185529f6d19aa3808c6ea69e",
       "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF": "17a6bb311dedc369e2bf6e5b22f95f1fdca00447"
     }
   }
