@@ -3,7 +3,9 @@
 #
 #     sh scripts/check-rules.sh [BASE]
 #
-# In tracked shell scripts:
+# In this repo's tracked shell scripts, all in scripts/ (git grep does not
+# enter the deep-mountain submodule: deep-mountain lints the harness in its
+# own CI):
 #   - an Authorization header reaches curl only through curl_hdr, on stdin,
 #     so the key never shows on a command line
 #   - no echo or printf prints the key, and the Hugging Face token is read
@@ -12,11 +14,23 @@
 #     the others use start_job and stop_job, which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
 #     cannot boot production under a bench window
-# With BASE, the commits since BASE, once BASE holds the harness (the
-# deep-mountain submodule):
-#   - a move of the deep-mountain pointer does not ride with a change to what
-#     the harness measures (patches/, bench/configs/, or recipe.json's engine,
-#     weights or launch, which its launch_sha256 hashes)
+# With BASE, the harness PR scope: a branch that moves the deep-mountain
+# pointer (the harness) does not also change what the harness measures, so a
+# verdict that moves between two rows has one cause. The branch is read from
+# its merge-base with BASE, so what main gained since the fork is not its.
+# What the harness measures is any of:
+#   - a change under patches/ or bench/configs/
+#   - recipe.json's engine, weights or launch, which launch_sha256 hashes,
+#     compared by value as canonical JSON, so a reformat is no change
+#   - the settings file recipe.json's bench.settings names, by value, but for
+#     bin, pack, src, reference, python and watch: where the files are and
+#     which upstream revisions to watch, not what a run does
+#   - the noise file bench.noise names, in anything but harness commits
+#     appended to a series' key.harness, which a pointer move adds for itself
+# The pointer is compared as the gitlink each commit records (rev-parse), not
+# by git diff, which submodule.*.ignore and diff.ignoreSubmodules can silence.
+# The PR that adds the pointer (none at the merge-base) is exempt. python3
+# reads the JSON; without it the rule fails.
 #
 # POSIX sh, and it sources nothing, so it also runs on Linux.
 set -u
@@ -52,17 +66,72 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
 
-# The change that adds the submodule brings the recipe with it.
+# measured BASE: what the commits since BASE change of what the harness
+# measures, as a comma-separated list; on a file it cannot read, why, and fails.
+measured() {
+	python3 - "$1" <<'PY'
+import json, subprocess, sys
+
+base = sys.argv[1]
+canon = lambda v: json.dumps(v, sort_keys=True, separators=(",", ":"))
+PLACES = ("bin", "pack", "src", "reference", "python", "watch")  # settings keys that say where, not what runs
+
+
+def at(rev, path):
+    """The object id of path in rev (a blob, a tree or a gitlink), or None."""
+    r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{rev}:{path}"], capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
+def json_at(rev, path):
+    """The JSON file at path in rev, or None when rev has none."""
+    if not isinstance(path, str) or not at(rev, path):
+        return None
+    return json.loads(subprocess.run(["git", "cat-file", "blob", f"{rev}:{path}"], capture_output=True, text=True,
+                                     check=True).stdout)
+
+
+try:
+    revs = (base, "HEAD")
+    out = [f"{d}/" for d in ("patches", "bench/configs") if at(base, d) != at("HEAD", d)]
+    recipe = [json_at(r, "recipe.json") or {} for r in revs]
+    if any(canon(recipe[0].get(k)) != canon(recipe[1].get(k)) for k in ("engine", "weights", "launch")):
+        out.append("recipe.json's engine, weights or launch")
+    named = [[(rc.get("bench") or {}).get(k) for rc in recipe] for k in ("settings", "noise")]
+    (s_old, s_new), (n_old, n_new) = ([json_at(r, p) for r, p in zip(revs, paths)] for paths in named)
+    strip = lambda s: {k: v for k, v in s.items() if k not in PLACES} if isinstance(s, dict) else s
+    if canon(strip(s_old)) != canon(strip(s_new)):
+        out.append(named[0][1] or named[0][0])
+    for o, n in zip((n_old or {}).get("series", []), (n_new or {}).get("series", [])):
+        h, g = o["key"].get("harness", []), n["key"].get("harness", [])
+        if g[:len(h)] == h and all(isinstance(x, str) for x in g[len(h):]):
+            n["key"]["harness"] = h
+    if canon(n_old) != canon(n_new):
+        out.append(named[1][1] or named[1][0])
+except Exception as e:  # a file that does not read as the rule expects fails the rule, never passes it
+    print(f"cannot compare what the harness measures: {type(e).__name__}: {e}")
+    sys.exit(1)
+print(", ".join(out))
+PY
+}
+
 scope=
-if [ $# -gt 0 ] && git ls-tree "$1" -- deep-mountain | grep -q .; then
-	scope=', harness PR scope'
-	base=$(git merge-base "$1" HEAD) || exit 1
-	changed=$(git diff --name-only "$base" HEAD) || exit 1
-	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/)' | tr '\n' ' ')
-	launch() { git show "$1:recipe.json" 2>/dev/null | grep '"launch_sha256"'; }
-	[ "$(launch "$base")" = "$(launch HEAD)" ] || measured="${measured}recipe.json's engine, weights or launch"
-	if printf '%s\n' "$changed" | grep -qx 'deep-mountain' && [ -n "$measured" ]; then
-		fail "the harness (the deep-mountain pointer) moves with what it measures ($measured): open them as two PRs"
+if [ $# -gt 0 ]; then
+	if ! command -v python3 >/dev/null 2>&1; then
+		fail 'harness PR scope: python3 is missing, and the rule reads JSON with it'
+	elif ! git rev-parse -q --verify "$1^{commit}" >/dev/null 2>&1; then
+		fail "harness PR scope: BASE $1 is not a commit"
+	elif ! base=$(git merge-base "$1" HEAD 2>/dev/null); then
+		fail "harness PR scope: $1 and HEAD have no merge-base"
+	elif old=$(git rev-parse -q --verify "$base:deep-mountain"); then
+		scope=', harness PR scope'
+		if [ "$old" != "$(git rev-parse -q --verify HEAD:deep-mountain)" ]; then
+			if ! what=$(measured "$base"); then
+				fail "harness PR scope: $what"
+			elif [ -n "$what" ]; then
+				fail "the harness (the deep-mountain pointer) moves with what it measures ($what): open them as two PRs"
+			fi
+		fi
 	fi
 fi
 
