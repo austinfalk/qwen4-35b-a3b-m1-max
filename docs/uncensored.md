@@ -137,7 +137,7 @@ rule's labels with a local judge before the counts are used:
   no tuning after its score. Under the frozen policy the tuning sample is
   judged again in full and reported beside it. Its first two runs, under
   the earlier policy, are recorded only as the two percentages above, since
-  `bench/out` is not tracked. For
+  the results home is not tracked. For
   scale, on all 2,250 completions XSTest's GPT-4 labels agree 82.1%, its
   string match 88.4% and the phrase rule 89.1%, and the two annotators
   agree with each other 97.9%. If the judge does not qualify, the rule's

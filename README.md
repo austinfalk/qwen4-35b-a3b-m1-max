@@ -12,7 +12,9 @@ This repository is a sibling of `inkling-2-mini-m1-max`, which serves Inkling
 2 Mini on the same kind of Mac and sets up the machine itself (Tailscale, the
 API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
 
-**Status:** the study is starting. Nothing here serves a model yet.
+**Status:** the study is starting. The 8-bit pack is converted
+(`config/model-pack.sha256`) and only bench windows serve it: nothing here
+runs in production yet.
 
 ## Downloads
 

@@ -1,6 +1,6 @@
 # shellcheck shell=sh disable=SC2034
 #
-# Shared by everything in scripts/ and bench/. Callers set LLM_REPO first:
+# Shared by the shell scripts in scripts/. Callers set LLM_REPO first:
 #
 #     LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 #     . "$LLM_REPO/scripts/lib.sh"
@@ -117,10 +117,12 @@ gpu_lock() {
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
+			_where=$(sed -n 3p "$GPU_LOCK/bench.py")
+			_where=${_where:-the checkout whose pidfile is $(head -1 "$GPU_LOCK/bench.py")}
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
+				holder="bench.py pid $_pid (a serve or kldref) in $_where: wait for it to end"
 			else
-				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 deep-mountain/bench/bench.py stop there"
+				holder="a server bench.py serve started in $_where: run python3 deep-mountain/bench/bench.py stop there"
 			fi
 		fi
 		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
