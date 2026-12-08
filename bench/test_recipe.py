@@ -74,6 +74,14 @@ class Recipe(unittest.TestCase):
                                                 "transformers": p["TRANSFORMERS_VERSION"],
                                                 "scripts_sha256": sha256("scripts/convert.py")})
 
+    def test_watched_revisions_are_the_pins(self):
+        """deep-mountain/bench/watch.sh reports a new revision of each Hugging Face repo pinned outside the recipe's
+        weights: upstream's 8-bit pack, which verify-pack.py compares ours with, and AtomicChat's adapter."""
+        p = sh_vars("scripts/pins.sh", "UPSTREAM_PACK_REPO", "UPSTREAM_PACK_REVISION", "ADAPTER_AC_REPO",
+                    "ADAPTER_AC_REVISION")
+        self.assertEqual(SETTINGS["watch"]["hf"], {p["UPSTREAM_PACK_REPO"]: p["UPSTREAM_PACK_REVISION"],
+                                                   p["ADAPTER_AC_REPO"]: p["ADAPTER_AC_REVISION"]})
+
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
         """The production binary and pack, the corpus's source tree, the lock and probe's python (scripts/convert.sh's
