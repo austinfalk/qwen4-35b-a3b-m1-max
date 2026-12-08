@@ -158,6 +158,13 @@ class Scope(unittest.TestCase):
                 self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json", change)),
                                     "bench/settings.json")
 
+    def test_a_settings_list_that_gains_an_item_fails_beside_a_move(self):
+        """Settings may gain keys, but a list is a value: gates.graded with a third effort is a change."""
+        self.edit("bench/settings.json", lambda s: s.update(gates={"graded": ["none", "medium"]}))
+        self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json",
+                                                              lambda s: s["gates"]["graded"].append("high"))),
+                            "bench/settings.json")
+
     def test_a_noise_change_fails_beside_a_move_but_the_new_pointer_appended_does_not(self):
         """A pointer move may append its own commit, 7 to 40 hex digits of it, to a series' harness: nothing else,
         or it would widen the series to rows of another harness. Any other change fails: a new, changed or removed
@@ -179,6 +186,9 @@ class Scope(unittest.TestCase):
                              ("a removed metric", lambda n: n["series"][1]["noise"].pop("t1_med")),
                              ("a new key dimension", lambda n: n["series"][0]["key"].update(harness_also=[NEW[:12]])),
                              ("reordered series", lambda n: n["series"].reverse()),
+                             ("a keyless series that gains the new pointer", lambda n: n["series"][1]["key"].update(
+                                 harness=[NEW[:7]])),
+                             ("a key that gains an effort", lambda n: n["series"][1]["key"].update(effort=["low"])),
                              ("the source text", lambda n: n.update(source="other rows")),
                              ("an unrelated commit appended", lambda n: harness(n).append("0000000")),
                              ("6 digits of the new pointer appended", lambda n: harness(n).append(NEW[:6])),
@@ -259,6 +269,14 @@ class Scope(unittest.TestCase):
         self.commit(OLD)
         self.assertPasses(self.rules())
 
+    def test_a_pin_bump_passes(self):
+        """A new patch and the bin it builds, under the same pointer."""
+        self.branch(OLD)
+        self.write("patches/fix.patch", "x\n")
+        self.edit("bench/settings.json", lambda s: s.update(bin="~/b2/mlx-serve"))
+        self.commit(OLD)
+        self.assertPasses(self.rules())
+
     def test_a_bad_base_fails(self):
         self.branch(OLD)
         self.commit(NEW)
@@ -292,6 +310,17 @@ class Scope(unittest.TestCase):
         rc, out = self.rules(env=dict(os.environ, PATH=str(self.path_without_python3())))
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL harness PR scope: python3 is missing", out)
+
+    def test_a_python3_that_exits_127_fails_with_a_reason(self):
+        """First on a full PATH, as a broken python3 install would be."""
+        bin_ = self.path_without_python3()
+        (bin_ / "python3").write_text("#!/bin/sh\nexit 127\n")
+        (bin_ / "python3").chmod(0o755)
+        self.branch(OLD)
+        self.commit(NEW)
+        rc, out = self.rules(env=dict(os.environ, PATH=f"{bin_}:{os.environ['PATH']}"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope: python3 failed with status 127; its error is above", out)
 
     def test_a_python3_that_fails_silently_fails_with_a_reason(self):
         bin_ = self.path_without_python3()
