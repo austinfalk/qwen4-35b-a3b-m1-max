@@ -86,6 +86,10 @@ records), `bench/settings.json`, `bench/noise.json` and the configs in
     python3 deep-mountain/bench/bench.py where
     python3 deep-mountain/bench/bench.py check bench/configs/control.json
 
+[`bench/README.md`](bench/README.md) keeps the model's own notes: how its
+template reads the effort words, the needle sizes, what its KLD readings
+say, and the noise table.
+
 ## Refusal test
 
 `deep-mountain/bench/refusals.py` tells how often a pack refuses. It sends
