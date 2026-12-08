@@ -5,7 +5,7 @@ launch. No server, no GPU, standard library only. Run from the repo's top level,
 
   python3 bench/test_recipe.py
 """
-import json, os, re, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -85,10 +85,11 @@ class Recipe(unittest.TestCase):
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,
-        its downloads, the release, and the pack, upstream's at its pinned revision, whose manifest names it."""
+        its downloads, the release, and the pack, upstream's at its pinned revision, with the manifest that names it
+        and hashes to its pin."""
         p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
                     "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "UPSTREAM_PACK_REPO",
-                    "UPSTREAM_PACK_REVISION")
+                    "UPSTREAM_PACK_REVISION", "UPSTREAM_PACK_MANIFEST_SHA256")
         e = RECIPE["engine"]
         self.assertEqual((e["git"], e["tag"], e["commit"]), (p["MLX_SERVE_GIT"], p["MLX_SERVE_TAG"], p["MLX_SERVE_COMMIT"]))
         self.assertEqual(e["deps"]["zig"], {"version": p["ZIG_VERSION"], "sha256": p["ZIG_SHA256"]})
@@ -97,7 +98,9 @@ class Recipe(unittest.TestCase):
         self.assertEqual(w["source"]["ref"], f"{p['LLM_SOURCE_REPO']}@{p['LLM_SOURCE_REVISION']}")
         pack = (p["UPSTREAM_PACK_REPO"], p["UPSTREAM_PACK_REVISION"])
         self.assertEqual(w["pack"], {"ref": "@".join(pack), "manifest": "config/model-pack.sha256"})
-        self.assertTrue((REPO / w["pack"]["manifest"]).read_text().startswith("# {} at {}: ".format(*pack)))
+        manifest = (REPO / w["pack"]["manifest"]).read_bytes()
+        self.assertTrue(manifest.decode().startswith("# {} at {}: ".format(*pack)))
+        self.assertEqual(hashlib.sha256(manifest).hexdigest(), p["UPSTREAM_PACK_MANIFEST_SHA256"])
 
     def test_watched_revisions_are_the_pins(self):
         """deep-mountain/bench/watch.sh reports a new revision of each Hugging Face repo pinned outside the recipe's

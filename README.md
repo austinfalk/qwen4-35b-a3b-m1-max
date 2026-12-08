@@ -52,10 +52,28 @@ checked against `config/model-pack.sha256`, whose header gives the command.
 That folder held this repo's own conversion until 2026-12-08, when
 upstream's `model-mtp.safetensors` replaced its own and upstream's
 `README.md` and `.gitattributes` were added. The MTP file was the only one
-that differed, and only in its header: its 70 tensors are byte-identical,
-and the header's metadata names no format.
+that differed, and only in its header: upstream's lists the 70 tensors in
+another order, so their offsets and the header's length differ, its data
+starts 64-byte aligned where ours did not, and its metadata names no format.
+Every tensor's name, dtype, shape and bytes are the same.
 `sh scripts/convert.sh` still converts the release into that folder, so
 running it would replace upstream's pack with a local conversion.
+
+On a fresh machine, fetch upstream's pack at the pin and move it into that
+folder, about 61 GB. Keep the folder's name: the bench's noise key names the
+pack by it.
+
+```sh
+sh scripts/fetch.sh ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit \
+	c52b29abfbdc0d25185529f6d19aa3808c6ea69e config/model-pack.sha256
+mkdir -p ~/.mlx-serve/models/local
+[ ! -e ~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit ] &&
+	mv ~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit \
+		~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit
+```
+
+`fetch.sh` checks every file's SHA-256 against the manifest, which leaves
+out `.gitattributes`, a git file mlx-serve does not read.
 
 `sh scripts/convert.sh atomicchat` merges AtomicChat's adapter first into
 `~/.mlx-serve/models/local/Qwen4-35B-A3B-Uncensored-8bit`. `sh

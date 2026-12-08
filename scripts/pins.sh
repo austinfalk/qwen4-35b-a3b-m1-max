@@ -41,10 +41,13 @@ TRANSFORMERS_VERSION=5.26.0
 # Upstream's 8-bit pack, converted the same way: the pack recipe.json serves
 # (config/model-pack.sha256 lists its files), and the one scripts/verify-pack.py
 # compares a local conversion with, tensor by tensor, by range requests. Our
-# conversion differed from it only in model-mtp.safetensors's header, whose
-# tensors are byte-identical; the local copy now holds upstream's file.
+# conversion differed from it only in model-mtp.safetensors, and there only in
+# the header (tensor order, offsets, alignment, metadata): every tensor's bytes
+# are the same. The local copy now holds upstream's file. The manifest's own
+# SHA-256 is pinned too, so bench/test_recipe.py fails an edited manifest.
 UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
 UPSTREAM_PACK_REVISION=c52b29abfbdc0d25185529f6d19aa3808c6ea69e
+UPSTREAM_PACK_MANIFEST_SHA256=a8f4ee268b418a757fda57b3cefede3dd12a98c246210193d09029141125534e
 
 # --- the uncensoring adapter --------------------------------------------------
 # AtomicChat's rank-1 ablation of 122 residual writers, as a LoRA in GGUF, merged
