@@ -24,6 +24,9 @@ MEASURED_NOISE = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_med
                   "thinkdef_tot", "c2_aggregate", "c4_aggregate", "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s",
                   "follow_p10k_s", "follow_p30k_s", "startup_s", "depth_0", "depth_1", "drafted_per_round",
                   "copy_per_round"}
+# The harness reads its settings only from model files it finds no problem in: with one, the tests that go through
+# it would fail on that alone, so they skip, and test_the_harness_reads_the_model names the problem.
+needs_harness = unittest.skipIf(b.PROBLEMS, "the harness found a problem in the model's files")
 
 
 def sh_vars(script, *names):
@@ -39,6 +42,11 @@ def sha256(path):
 
 
 class Recipe(unittest.TestCase):
+    def test_the_harness_reads_the_model(self):
+        """bench.py reads the recipe, settings and noise without a problem."""
+        self.assertEqual(b.PROBLEMS, [])
+
+    @needs_harness
     def test_control_is_the_base(self):
         """The tracked control serves the recipe's launch: the production binary and pack at upstream's defaults,
         which draft with the MTP head on Metal, on 127.0.0.1:8002, with the key required from loopback too and read
@@ -50,21 +58,25 @@ class Recipe(unittest.TestCase):
                                      "--api-key-strict", *flags, "--log-file", "off"])
         self.assertEqual((c["name"], c["env_all"]), ("control", RECIPE["launch"]["env"]))
 
+    @needs_harness
     def test_the_noise_holds_known_metrics_and_drops_none(self):
-        """The harness reads the recipe, settings and noise without a problem, every noise metric is one it knows,
-        and none of the 21 measured in w1b is gone. A metric with no noise is not judged, so a harness may bring a
-        metric before this repo measures its noise."""
-        self.assertEqual(b.PROBLEMS, [])
+        """Every noise metric is one the harness knows, and none of the 21 measured in w1b is gone. The noise need
+        not hold every metric: compare judges a metric with no noise against the loss bar, and a mechanism metric
+        not at all, so a harness may bring a metric before a window here measures its noise."""
         self.assertLessEqual(set(b.NOISE), {m for m, _ in b.METRICS})
         self.assertLessEqual(MEASURED_NOISE, set(b.NOISE))
 
     def test_bench_holds_no_config_outside_configs(self):
         """A window resolves a step's config against bench/ as well as bench/configs/, and the scope rule watches
-        only bench/configs/: the only JSON tracked in bench/ itself is the settings and noise the recipe names."""
-        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/*.json"], capture_output=True,
+        only bench/configs/: the only JSON tracked anywhere else under bench/ is the settings and noise the recipe
+        names."""
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/**/*.json"], capture_output=True,
                                  text=True, check=True).stdout.split()
-        self.assertEqual(sorted(tracked), sorted([RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]]))
+        named = {RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]}
+        self.assertEqual([f for f in tracked if not f.startswith("bench/configs/") and f not in named], [])
+        self.assertLessEqual(named, set(tracked))
 
+    @needs_harness
     def test_tracked_configs_pass(self):
         for f in sorted((HERE / "configs").glob("*.json")):
             with self.subTest(config=f.name):
@@ -115,6 +127,7 @@ class Recipe(unittest.TestCase):
         self.assertEqual(f"{v['MLX_SERVE_HOME']}/venv-qwen4-convert/bin/python",
                          os.path.expanduser(SETTINGS["python"]["mlx"]))
 
+    @needs_harness
     def test_edit_targets(self):
         """Each edit names a file of this repo that holds the old name as the edit workload reads it (at the panel's
         edit commit, or as it stands when that is null), only ever as a whole name, and not the new one: the rename
