@@ -25,8 +25,15 @@
 #   - the settings file recipe.json's bench.settings names, by value, but for
 #     bin, pack, src, reference, python and watch: where the files are and
 #     which upstream revisions to watch, not what a run does
-#   - the noise file bench.noise names, in anything but harness commits
-#     appended to a series' key.harness, which a pointer move adds for itself
+#   - the noise file bench.noise names, by value, but for the new pointer's
+#     commit (7 to 40 hex digits of it) appended to a series' key.harness,
+#     which a pointer move adds for itself
+#   In those two files a key new at HEAD does not count, so a harness can
+#   bring a new opt-in setting or a new metric's noise with its pointer. A
+#   changed or removed value counts, even one that measures nothing (the
+#   port, the noise's source text): that edit belongs in a PR of its own.
+# Both named files must be in HEAD's tree, not inside the submodule, and in
+# the base's unless the base has no recipe.json yet.
 # The pointer is compared as the gitlink each commit records (rev-parse), not
 # by git diff, which submodule.*.ignore and diff.ignoreSubmodules can silence.
 # The PR that adds the pointer (none at the merge-base) is exempt. python3
@@ -66,13 +73,14 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
 
-# measured BASE: what the commits since BASE change of what the harness
-# measures, as a comma-separated list; on a file it cannot read, why, and fails.
+# measured BASE POINTER: what the commits since BASE change of what the harness
+# measures, with POINTER HEAD's gitlink, as a comma-separated list; on a file it
+# cannot read, why, and fails.
 measured() {
-	python3 - "$1" <<'PY'
-import json, subprocess, sys
+	python3 - "$1" "$2" <<'PY'
+import json, re, subprocess, sys
 
-base = sys.argv[1]
+base, pointer = sys.argv[1], sys.argv[2]
 canon = lambda v: json.dumps(v, sort_keys=True, separators=(",", ":"))
 PLACES = ("bin", "pack", "src", "reference", "python", "watch")  # settings keys that say where, not what runs
 
@@ -91,23 +99,46 @@ def json_at(rev, path):
                                      check=True).stdout)
 
 
+def covers(old, new):
+    """Whether new holds old: the same value, but an object may gain keys. A changed or removed value does not."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return all(k in new and covers(v, new[k]) for k, v in old.items())
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(map(covers, old, new))
+    return canon(old) == canon(new)
+
+
+def named(rev, recipe, k):
+    """The path recipe's bench.k names and its JSON at rev. Fails when rev's tree does not hold it, as for a path
+    inside the submodule, which would read as no file on both sides and hide every change."""
+    path = (recipe.get("bench") or {}).get(k)
+    if not isinstance(path, str) or not at(rev, path):
+        raise LookupError(f"recipe.json at {rev[:12]} names bench.{k} {path!r}, which that commit's tree does not hold")
+    return path, json_at(rev, path)
+
+
+def own_commit(x):
+    """Whether x names the new pointer: 7 to 40 hex digits of it."""
+    return isinstance(x, str) and re.fullmatch(r"[0-9a-f]{7,40}", x) is not None and pointer.startswith(x)
+
+
 try:
     revs = (base, "HEAD")
     out = [f"{d}/" for d in ("patches", "bench/configs") if at(base, d) != at("HEAD", d)]
-    recipe = [json_at(r, "recipe.json") or {} for r in revs]
-    if any(canon(recipe[0].get(k)) != canon(recipe[1].get(k)) for k in ("engine", "weights", "launch")):
+    old_recipe, new_recipe = (json_at(r, "recipe.json") for r in revs)
+    if any(canon((old_recipe or {}).get(k)) != canon((new_recipe or {}).get(k)) for k in ("engine", "weights", "launch")):
         out.append("recipe.json's engine, weights or launch")
-    named = [[(rc.get("bench") or {}).get(k) for rc in recipe] for k in ("settings", "noise")]
-    (s_old, s_new), (n_old, n_new) = ([json_at(r, p) for r, p in zip(revs, paths)] for paths in named)
+    s_old, n_old = (None if old_recipe is None else named(base, old_recipe, k)[1] for k in ("settings", "noise"))
+    (s_path, s_new), (n_path, n_new) = (named("HEAD", new_recipe or {}, k) for k in ("settings", "noise"))
     strip = lambda s: {k: v for k, v in s.items() if k not in PLACES} if isinstance(s, dict) else s
-    if canon(strip(s_old)) != canon(strip(s_new)):
-        out.append(named[0][1] or named[0][0])
-    for o, n in zip((n_old or {}).get("series", []), (n_new or {}).get("series", [])):
-        h, g = o["key"].get("harness", []), n["key"].get("harness", [])
-        if g[:len(h)] == h and all(isinstance(x, str) for x in g[len(h):]):
+    if not covers(strip(s_old), strip(s_new)):
+        out.append(s_path)
+    for o, n in zip((n_old or {}).get("series", []), n_new.get("series", [])):
+        h, g = o["key"].get("harness"), n["key"].get("harness")
+        if isinstance(h, list) and isinstance(g, list) and g[:len(h)] == h and all(map(own_commit, g[len(h):])):
             n["key"]["harness"] = h
-    if canon(n_old) != canon(n_new):
-        out.append(named[1][1] or named[1][0])
+    if not covers(n_old, n_new):
+        out.append(n_path)
 except Exception as e:  # a file that does not read as the rule expects fails the rule, never passes it
     print(f"cannot compare what the harness measures: {type(e).__name__}: {e}")
     sys.exit(1)
@@ -125,9 +156,12 @@ if [ $# -gt 0 ]; then
 		fail "harness PR scope: $1 and HEAD have no merge-base"
 	elif old=$(git rev-parse -q --verify "$base:deep-mountain"); then
 		scope=', harness PR scope'
-		if [ "$old" != "$(git rev-parse -q --verify HEAD:deep-mountain)" ]; then
-			if ! what=$(measured "$base"); then
-				fail "harness PR scope: $what"
+		new=$(git rev-parse -q --verify HEAD:deep-mountain)
+		if [ "$old" != "$new" ]; then
+			what=$(measured "$base" "$new")
+			st=$?
+			if [ "$st" -ne 0 ]; then
+				fail "harness PR scope: ${what:-python3 failed with status $st; its error is above}"
 			elif [ -n "$what" ]; then
 				fail "the harness (the deep-mountain pointer) moves with what it measures ($what): open them as two PRs"
 			fi

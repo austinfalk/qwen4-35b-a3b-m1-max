@@ -18,7 +18,8 @@ SETTINGS = {"model": "m", "port": 8002, "bin": "~/b/mlx-serve", "pack": "~/p", "
             "python": {"mlx": "~/v/bin/python"}, "panel": {"name": "p1", "efforts": {"think": "low"}},
             "watch": {"match": "fix", "hf": {"o/n": "d" * 40}}}
 NOISE = {"source": "rows", "series": [{"key": {"model": ["P"], "harness": ["aaaaaaaaaaaa"]},
-                                       "noise": {"greedy_med": 0.007}, "windows": ["w1"]}]}
+                                       "noise": {"greedy_med": 0.007}, "windows": ["w1"]},
+                                      {"key": {"model": ["P"]}, "noise": {"t1_med": 0.014}, "windows": ["w2"]}]}
 
 
 class Scope(unittest.TestCase):
@@ -117,6 +118,10 @@ class Scope(unittest.TestCase):
                 self.assertMeasured(self.moved_with(lambda: self.edit("recipe.json", lambda r: change(r[part]))),
                                     "recipe.json's engine, weights or launch")
 
+    def test_a_pointer_move_alone_passes(self):
+        """The noise holds a series with no harness key, which a move must not read as changed."""
+        self.assertPasses(self.moved_with(lambda: None))
+
     def test_the_recipe_outside_its_launch_may_change_beside_a_move(self):
         self.assertPasses(self.moved_with(lambda: self.edit("recipe.json", lambda r: r.update(evidence={"r": 1}))))
 
@@ -127,23 +132,55 @@ class Scope(unittest.TestCase):
                 self.json(path, obj, minified=True)
         self.assertPasses(self.moved_with(minify))
 
-    def test_a_settings_change_fails_beside_a_move_but_where_files_are_does_not(self):
-        self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json",
-                                                              lambda s: s["panel"]["efforts"].update(think="high"))),
-                            "bench/settings.json")
-        for key, value in (("bin", "~/b2/mlx-serve"), ("pack", "~/p2"), ("src", "~/src2"), ("reference", "~/r"),
-                           ("python", {"mlx": "~/v2/bin/python"}), ("watch", {"match": "fix", "hf": {}})):
-            with self.subTest(key=key):
+    def test_settings_beside_a_move(self):
+        """A key new at HEAD (a harness's opt-in setting) and where the files are pass; a changed or removed value
+        fails, even one that measures nothing (the port, the model)."""
+        passes = [("a new key", lambda s: s.update(new_gate={"bound": 1})),
+                  ("a new nested key", lambda s: s["panel"]["efforts"].update(depth="none"))]
+        passes += [(key, lambda s, key=key, value=value: s.update({key: value})) for key, value in (
+            ("bin", "~/b2/mlx-serve"), ("pack", "~/p2"), ("src", "~/src2"), ("reference", "~/r"),
+            ("python", {"mlx": "~/v2/bin/python"}), ("watch", {"match": "fix", "hf": {}}))]
+        fails = [("a changed value", lambda s: s["panel"]["efforts"].update(think="high")),
+                 ("a removed nested key", lambda s: s["panel"]["efforts"].pop("think")),
+                 ("a removed key", lambda s: s.pop("panel")),
+                 ("the port", lambda s: s.update(port=8003)),
+                 ("the model", lambda s: s.update(model="m2"))]
+        for what, change in passes:
+            with self.subTest(change=what):
                 self.fresh()
-                self.assertPasses(self.moved_with(lambda: self.edit("bench/settings.json",
-                                                                    lambda s: s.update({key: value}))))
+                self.assertPasses(self.moved_with(lambda: self.edit("bench/settings.json", change)))
+        for what, change in fails:
+            with self.subTest(change=what):
+                self.fresh()
+                self.assertMeasured(self.moved_with(lambda: self.edit("bench/settings.json", change)),
+                                    "bench/settings.json")
 
-    def test_a_noise_change_fails_beside_a_move_but_an_appended_harness_does_not(self):
+    def test_a_noise_change_fails_beside_a_move_but_the_new_pointer_appended_does_not(self):
+        """A pointer move may append its own commit, 7 to 40 hex digits of it, to a series' harness: nothing else,
+        or it would widen the series to rows of another harness. A new metric passes; a changed or removed one, or
+        the source text, fails."""
         harness = lambda n: n["series"][0]["key"]["harness"]
-        self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
-                                                            lambda n: harness(n).append("bbbbbbbbbbbb"))))
+        for commit in (NEW[:7], NEW[:12], NEW):
+            with self.subTest(append=commit):
+                self.fresh()
+                self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
+                                                                    lambda n: harness(n).append(commit))))
+        with self.subTest(change="a new metric"):
+            self.fresh()
+            self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
+                                                                lambda n: n["series"][1]["noise"].update(t1_tot=0.01))))
+        with self.subTest(change="an empty harness removed"):
+            self.fresh()
+            self.edit("bench/noise.json", lambda n: harness(n).clear())
+            self.assertMeasured(self.moved_with(lambda: self.edit("bench/noise.json",
+                                                                  lambda n: n["series"][0]["key"].pop("harness"))),
+                                "bench/noise.json")
         for what, change in (("a value", lambda n: n["series"][0]["noise"].update(greedy_med=0.006)),
-                             ("a replaced harness", lambda n: harness(n).__setitem__(0, "bbbbbbbbbbbb")),
+                             ("a removed metric", lambda n: n["series"][1]["noise"].pop("t1_med")),
+                             ("the source text", lambda n: n.update(source="other rows")),
+                             ("an unrelated commit appended", lambda n: harness(n).append("0000000")),
+                             ("6 digits of the new pointer appended", lambda n: harness(n).append(NEW[:6])),
+                             ("a replaced harness", lambda n: harness(n).__setitem__(0, NEW[:12])),
                              ("a dropped harness", lambda n: harness(n).clear()),
                              ("a new series", lambda n: n["series"].append({"key": {}, "noise": {"t1_med": 0.01}}))):
             with self.subTest(change=what):
@@ -154,6 +191,36 @@ class Scope(unittest.TestCase):
         rc, out = self.moved_with(lambda: self.write("bench/noise.json", "{"))
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL harness PR scope: cannot compare what the harness measures: JSONDecodeError", out)
+
+    def test_a_named_file_the_tree_does_not_hold_fails_beside_a_move(self):
+        """A settings or noise path inside the submodule, or missing, would read as no file and hide every change:
+        named so by the branch (HEAD) or already at the base."""
+        for k, path in (("settings", "deep-mountain/bench/settings.json"), ("noise", "bench/missing.json")):
+            for at_base in (False, True):
+                with self.subTest(**{k: path}, at_base=at_base):
+                    self.fresh()
+                    repoint = lambda: self.edit("recipe.json", lambda r: r["bench"].update({k: path}))
+                    if at_base:
+                        repoint()
+                    self.branch(OLD)
+                    base = self.git("rev-parse", "HEAD").stdout[:12]
+                    repoint()
+                    self.commit(NEW)
+                    rc, out = self.rules()
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("FAIL harness PR scope: cannot compare what the harness measures: LookupError: "
+                                  f"recipe.json at {base if at_base else 'HEAD'} names bench.{k} '{path}', which that "
+                                  "commit's tree does not hold", out)
+
+    def test_a_recipe_new_beside_a_move_reads_as_measured(self):
+        """A base with the pointer but no recipe yet holds no settings or noise; the new recipe is what changed."""
+        for f in ("recipe.json", "bench/settings.json", "bench/noise.json"):
+            (self.repo / f).unlink()
+        self.branch(OLD)
+        for path, obj in (("recipe.json", RECIPE), ("bench/settings.json", SETTINGS), ("bench/noise.json", NOISE)):
+            self.json(path, obj)
+        self.commit(NEW)
+        self.assertMeasured(self.rules(), "recipe.json's engine, weights or launch, bench/settings.json, bench/noise.json")
 
     def test_ignored_submodules_still_show_the_move(self):
         """submodule.*.ignore in .gitmodules and diff.ignoreSubmodules hide a gitlink from git diff, not from the rule."""
@@ -207,17 +274,32 @@ class Scope(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL harness PR scope: main and HEAD have no merge-base", out)
 
-    def test_without_python3_it_fails(self):
-        """On a PATH that has what the script runs but python3, even a branch that moves nothing fails."""
-        self.branch(OLD)
-        self.commit(OLD)
-        bin_ = self.repo / ".bin"
-        bin_.mkdir()
+    def path_without_python3(self):
+        """A PATH, in a folder outside the scratch repo, with what the script runs but python3."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        bin_ = Path(tmp.name)
         for tool in ("git", "mktemp", "rm", "grep", "cat"):
             (bin_ / tool).symlink_to(shutil.which(tool))
-        rc, out = self.rules(env=dict(os.environ, PATH=str(bin_)))
+        return bin_
+
+    def test_without_python3_it_fails(self):
+        """Even a branch that moves nothing."""
+        self.branch(OLD)
+        self.commit(OLD)
+        rc, out = self.rules(env=dict(os.environ, PATH=str(self.path_without_python3())))
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL harness PR scope: python3 is missing", out)
+
+    def test_a_python3_that_fails_silently_fails_with_a_reason(self):
+        bin_ = self.path_without_python3()
+        (bin_ / "python3").write_text("#!/bin/sh\nexit 3\n")
+        (bin_ / "python3").chmod(0o755)
+        self.branch(OLD)
+        self.commit(NEW)
+        rc, out = self.rules(env=dict(os.environ, PATH=str(bin_)))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL harness PR scope: python3 failed with status 3; its error is above", out)
 
 
 if __name__ == "__main__":
