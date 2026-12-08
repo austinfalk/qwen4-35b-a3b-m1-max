@@ -157,18 +157,14 @@ class Scope(unittest.TestCase):
 
     def test_a_noise_change_fails_beside_a_move_but_the_new_pointer_appended_does_not(self):
         """A pointer move may append its own commit, 7 to 40 hex digits of it, to a series' harness: nothing else,
-        or it would widen the series to rows of another harness. A new metric passes; a changed or removed one, or
-        the source text, fails."""
+        or it would widen the series to rows of another harness. Any other change fails: a new, changed or removed
+        metric, a new key dimension, or the source text."""
         harness = lambda n: n["series"][0]["key"]["harness"]
         for commit in (NEW[:7], NEW[:12], NEW):
             with self.subTest(append=commit):
                 self.fresh()
                 self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
                                                                     lambda n: harness(n).append(commit))))
-        with self.subTest(change="a new metric"):
-            self.fresh()
-            self.assertPasses(self.moved_with(lambda: self.edit("bench/noise.json",
-                                                                lambda n: n["series"][1]["noise"].update(t1_tot=0.01))))
         with self.subTest(change="an empty harness removed"):
             self.fresh()
             self.edit("bench/noise.json", lambda n: harness(n).clear())
@@ -176,7 +172,10 @@ class Scope(unittest.TestCase):
                                                                   lambda n: n["series"][0]["key"].pop("harness"))),
                                 "bench/noise.json")
         for what, change in (("a value", lambda n: n["series"][0]["noise"].update(greedy_med=0.006)),
+                             ("a new metric", lambda n: n["series"][1]["noise"].update(t1_tot=0.01)),
                              ("a removed metric", lambda n: n["series"][1]["noise"].pop("t1_med")),
+                             ("a new key dimension", lambda n: n["series"][0]["key"].update(harness_also=[NEW[:12]])),
+                             ("reordered series", lambda n: n["series"].reverse()),
                              ("the source text", lambda n: n.update(source="other rows")),
                              ("an unrelated commit appended", lambda n: harness(n).append("0000000")),
                              ("6 digits of the new pointer appended", lambda n: harness(n).append(NEW[:6])),

@@ -24,14 +24,14 @@
 #     compared by value as canonical JSON, so a reformat is no change
 #   - the settings file recipe.json's bench.settings names, by value, but for
 #     bin, pack, src, reference, python and watch: where the files are and
-#     which upstream revisions to watch, not what a run does
+#     which upstream revisions to watch, not what a run does. A key new at
+#     HEAD does not count, so a harness can bring a new opt-in setting with
+#     its pointer; a changed or removed value counts, even one that measures
+#     nothing (the port), which belongs in a PR of its own
 #   - the noise file bench.noise names, by value, but for the new pointer's
 #     commit (7 to 40 hex digits of it) appended to a series' key.harness,
-#     which a pointer move adds for itself
-#   In those two files a key new at HEAD does not count, so a harness can
-#   bring a new opt-in setting or a new metric's noise with its pointer. A
-#   changed or removed value counts, even one that measures nothing (the
-#   port, the noise's source text): that edit belongs in a PR of its own.
+#     which a pointer move adds for itself. Nothing else: a new metric's
+#     noise, or a new key dimension, changes what compare judges
 # Both named files must be in HEAD's tree, not inside the submodule, and in
 # the base's unless the base has no recipe.json yet.
 # The pointer is compared as the gitlink each commit records (rev-parse), not
@@ -100,7 +100,8 @@ def json_at(rev, path):
 
 
 def covers(old, new):
-    """Whether new holds old: the same value, but an object may gain keys. A changed or removed value does not."""
+    """Whether settings new holds old: the same value, but an object may gain keys. A changed or removed value does
+    not."""
     if isinstance(old, dict) and isinstance(new, dict):
         return all(k in new and covers(v, new[k]) for k, v in old.items())
     if isinstance(old, list) and isinstance(new, list):
@@ -137,7 +138,7 @@ try:
         h, g = o["key"].get("harness"), n["key"].get("harness")
         if isinstance(h, list) and isinstance(g, list) and g[:len(h)] == h and all(map(own_commit, g[len(h):])):
             n["key"]["harness"] = h
-    if not covers(n_old, n_new):
+    if canon(n_old) != canon(n_new):
         out.append(n_path)
 except Exception as e:  # a file that does not read as the rule expects fails the rule, never passes it
     print(f"cannot compare what the harness measures: {type(e).__name__}: {e}")
