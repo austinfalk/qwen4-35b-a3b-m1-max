@@ -1,6 +1,6 @@
 # shellcheck shell=sh disable=SC2034
 #
-# Shared by everything in scripts/ and bench/. Callers set LLM_REPO first:
+# Shared by the shell scripts in scripts/. Callers set LLM_REPO first:
 #
 #     LLM_REPO=$(cd "$(dirname "$0")/.." && pwd)
 #     . "$LLM_REPO/scripts/lib.sh"
@@ -42,7 +42,7 @@ HF_TOKEN_FILE=$LLM_HOME/.cache/huggingface/token
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
 MLX_SERVE_BUILD=${MLX_SERVE_TAG#v}-stock
 MLX_SERVE_BIN=$MLX_SERVE_HOME/$MLX_SERVE_BUILD/mlx-serve
-# The source tree bench/build.sh builds it in, this repo's own.
+# The source tree deep-mountain/bench/build.sh builds it in, this repo's own.
 MLX_SERVE_SRC=$MLX_SERVE_HOME/qwen4-src
 # The release as downloaded. Every pinned Hugging Face repo lands in
 # MODELS/OWNER/NAME, where mlx-serve finds it by name.
@@ -111,16 +111,18 @@ gpu_lock() {
 		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
 			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="scripts/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
 			else
-				holder="scripts/refusal-judge.py pid $_pid, which no longer runs"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid, which no longer runs"
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
+			_where=$(sed -n 3p "$GPU_LOCK/bench.py")
+			_where=${_where:-the checkout whose pidfile is $(head -1 "$GPU_LOCK/bench.py")}
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
+				holder="bench.py pid $_pid (a serve or kldref) in $_where: wait for it to end"
 			else
-				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+				holder="a server bench.py serve started in $_where: run python3 deep-mountain/bench/bench.py stop there"
 			fi
 		fi
 		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"
@@ -131,49 +133,3 @@ gpu_lock() {
 }
 
 json_value() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null || :; }
-
-# The version line the installed mlx-serve prints, asked as LLM_USER, who runs
-# the server: `mlx-serve VERSION (BUILD MODE)`.
-mlx_serve_version() {
-	if [ "$(id -u)" = 0 ]; then
-		sudo -u "$LLM_USER" "$MLX_SERVE_BIN" --version
-	else
-		"$MLX_SERVE_BIN" --version
-	fi 2>/dev/null | awk 'NR == 1 && $1 == "mlx-serve" {print $2}'
-}
-
-# lay_out_build SRC OUT VERSION LOG: mlx-serve built in SRC, laid out and signed
-# in OUT as upstream's release workflow packages the command line build: the
-# binary, with its libraries in lib/ beside it. For bench/build.sh.
-lay_out_build() {
-	_s=$1 _o=$2 _v=$3 _log=$4
-	b=$_o/mlx-serve
-	webp=$(brew --prefix webp)/lib
-	# Each install_name_tool change voids a signature, with a warning on
-	# stderr; everything is signed again after.
-	{
-		mkdir -p "$_o/lib" &&
-		cp "$_s/zig-out/bin/mlx-serve" "$_s/LICENSE" "$_s/LICENSE-APACHE-2.0" "$_s/NOTICE" "$_o/" &&
-		cp "$_s"/lib/mlx/lib/*.dylib "$_s/lib/mlx/lib/mlx.metallib" "$_s/lib/llama/lib/libllama.dylib" \
-			"$webp/libwebp.dylib" "$webp/libsharpyuv.dylib" "$_o/lib/" &&
-		install_name_tool -change @rpath/libmlxc.dylib @executable_path/lib/libmlxc.dylib \
-			-change @rpath/libmlx.dylib @executable_path/lib/libmlx.dylib \
-			-change @rpath/libllama.dylib @executable_path/lib/libllama.dylib \
-			-change "$(otool -L "$b" | awk '/libwebp/ {print $1}')" @executable_path/lib/libwebp.dylib "$b" &&
-		install_name_tool -change @rpath/libmlx.dylib @loader_path/libmlx.dylib "$_o/lib/libmlxc.dylib" &&
-		install_name_tool -change "$(otool -L "$_o/lib/libwebp.dylib" | awk '/libsharpyuv/ {print $1}')" \
-			@loader_path/libsharpyuv.dylib "$_o/lib/libwebp.dylib"
-	} 2>>"$_log" || die "could not lay out the build: see $_log"
-	# The build's own search paths point back into the source tree, which from
-	# here resolve outside the build folder. Keep only the folder's lib/.
-	otool -l "$b" | awk '$1 == "path" {print $2}' | grep -v -x '@executable_path/lib' | while read -r r; do
-		install_name_tool -delete_rpath "$r" "$b" 2>/dev/null || die "could not remove the search path $r"
-	done
-	install_name_tool -add_rpath @loader_path "$_o/lib/libmlx.dylib" 2>/dev/null || :
-	for l in "$_o"/lib/*.dylib; do codesign --force --sign - "$l" 2>/dev/null || die "could not sign $l"; done
-	codesign --force --sign - --entitlements "$_s/app/mlx-serve.entitlements" "$b" 2>/dev/null || die "could not sign mlx-serve"
-	stray=$(otool -L "$b" | awk 'NR > 1 {print $1}' | grep -v -E '^(/usr/lib/|/System/|@executable_path/lib/)') || :
-	[ -z "$stray" ] || die "the build links a library it does not carry: $stray"
-	[ "$("$b" --version 2>/dev/null | awk 'NR == 1 {print $2}')" = "$_v" ] || die "the staged mlx-serve does not report $_v"
-}
-

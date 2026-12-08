@@ -1,0 +1,57 @@
+{
+  "schema": "deep-mountain/recipe/v1",
+  "model": "qwen4-35b-a3b",
+  "variant": "8bit",
+  "machine": {
+    "chip": "apple-m1-max",
+    "memory_gb": 64
+  },
+  "engine": {
+    "name": "mlx-serve",
+    "git": "https://github.com/ddalcu/mlx-serve.git",
+    "tag": "v26.12.2",
+    "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
+    "patches": [],
+    "deps": {
+      "zig": {
+        "version": "0.17.0",
+        "sha256": "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+      },
+      "libllama": {
+        "version": "b12774",
+        "sha256": "d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf"
+      }
+    }
+  },
+  "weights": {
+    "source": {
+      "ref": "Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920",
+      "manifest": "config/model-source.sha256"
+    },
+    "pack": {
+      "ref": "ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit@c52b29abfbdc0d25185529f6d19aa3808c6ea69e",
+      "manifest": "config/model-pack.sha256"
+    }
+  },
+  "launch": {
+    "args": {},
+    "env": {}
+  },
+  "launch_sha256": "91587c4925023781a82ab94e47327f456ccd03a3ec7f671228a7b918763519f2",
+  "needs": null,
+  "bench": {
+    "series": "qwen4",
+    "noise": "bench/noise.json",
+    "settings": "bench/settings.json"
+  },
+  "evidence": {
+    "release": null,
+    "windows": [],
+    "instrument": null,
+    "kld": null,
+    "gates": null,
+    "refusals": null,
+    "decision_card": null
+  },
+  "withdrawn": null
+}

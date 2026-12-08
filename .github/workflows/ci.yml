@@ -1,5 +1,6 @@
-# Checks every pull request and every push to main with scripts/check.sh, and a
-# pull request's title and body for identifying details.
+# Checks every pull request and every push to main with scripts/check.sh, which
+# runs deep-mountain's checks, and a pull request's title and body for
+# identifying details.
 name: CI
 
 on:
@@ -28,6 +29,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          # The harness and the shared checks, at the commit this repo records
+          submodules: true
 
       # The runner's preinstalled ShellCheck (0.9.0) reports notes that the
       # 0.11.0 used on the maintainer's Mac does not, so CI installs 0.11.0
@@ -40,9 +43,9 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
       - run: shellcheck --version
 
-      # shellcheck, the harness's pure tests, the public scan and the rule
-      # lints. On a pull request, also the commit messages and the PR scope
-      # against its base.
+      # shellcheck, every test_*.py, the public scan, the recipe check and the
+      # rule lints. On a pull request, also the commit messages and the PR
+      # scope against its base.
       - run: sh scripts/check.sh ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
 
       # The PR's title and body are public too. Passed through the environment,
@@ -51,11 +54,11 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | sh scripts/check-public.sh --stdin
+        run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | sh deep-mountain/scripts/check-public.sh --stdin
 
       # Every change states what it costs before review. Dependabot's PRs
       # are exempt: they only bump pinned GitHub Actions.
       - if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: printf '%s\n' "$PR_BODY" | sh scripts/check-tradeoffs.sh
+        run: printf '%s\n' "$PR_BODY" | sh deep-mountain/scripts/check-tradeoffs.sh

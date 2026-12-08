@@ -12,10 +12,11 @@
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
 MLX_SERVE_TAG=v26.12.2
 MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
-# What the tag's build downloads, checked by bench/build.sh: the Zig that its
-# scripts/fetch-zig.sh pins (ziglang.org's own checksum), and the libllama its
-# scripts/fetch-llama.sh stages from llama.cpp build b12774 (hashed after two
-# runs of that script staged the same bytes).
+# What the tag's build downloads, checked by deep-mountain/bench/build.sh
+# through recipe.json's engine.deps, which bench/test_recipe.py ties to these:
+# the Zig that its scripts/fetch-zig.sh pins (ziglang.org's own checksum), and
+# the libllama its scripts/fetch-llama.sh stages from llama.cpp build b12774
+# (hashed after two runs of that script staged the same bytes).
 ZIG_VERSION=0.17.0
 ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
 LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf
@@ -37,10 +38,16 @@ MLXLM_COMMIT=9e1accb772d078c8702a5173b0ba4dfc3d50d030
 # mlx-lm imports transformers when it loads and asks only for >=5.7.0: pinned
 # so a new release cannot break the converter.
 TRANSFORMERS_VERSION=5.26.0
-# Upstream's 8-bit pack, converted the same way: scripts/verify-pack.py compares
-# ours with it, tensor by tensor, by range requests. Never downloaded whole.
+# Upstream's 8-bit pack, converted the same way: the pack recipe.json serves
+# (config/model-pack.sha256 lists its files), and the one scripts/verify-pack.py
+# compares a local conversion with, tensor by tensor, by range requests. Our
+# conversion differed from it only in model-mtp.safetensors, and there only in
+# the header (tensor order, offsets, alignment, metadata): every tensor's bytes
+# are the same. The local copy now holds upstream's file. The manifest's own
+# SHA-256 is pinned too, so bench/test_recipe.py fails an edited manifest.
 UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
 UPSTREAM_PACK_REVISION=c52b29abfbdc0d25185529f6d19aa3808c6ea69e
+UPSTREAM_PACK_MANIFEST_SHA256=a8f4ee268b418a757fda57b3cefede3dd12a98c246210193d09029141125534e
 
 # --- the uncensoring adapter --------------------------------------------------
 # AtomicChat's rank-1 ablation of 122 residual writers, as a LoRA in GGUF, merged

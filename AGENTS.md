@@ -1,6 +1,6 @@
 # Working in this repo
 
-Scripts, a harness and a guide for a private Qwen4-35B-A3B server
+Scripts, a recipe and a guide for a private Qwen4-35B-A3B server
 ([mlx-serve](https://github.com/ddalcu/mlx-serve)) on an M1 Max.
 
 - Never print or paste the API key or the Hugging Face token. Pass the key

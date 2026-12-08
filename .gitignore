@@ -15,6 +15,6 @@ id_*
 .DS_Store
 __pycache__/
 
-# bench/ results, logs and the rebuilt corpus
-bench/out/
-bench/.window-test-*/
+# Results from before the results home: a leftover bench/out folder, or the
+# link deep-mountain/bench/migrate-out.sh leaves in its place
+bench/out

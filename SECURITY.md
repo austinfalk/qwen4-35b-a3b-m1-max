@@ -10,8 +10,8 @@ Report it privately on this repository's **Security** tab, with
 
 ## In scope
 
-- The scripts in `scripts/` and the harness in `bench/`, which passes the
-  API key to the candidate server.
+- The scripts in `scripts/`, and the bench harness this repo runs from its
+  `deep-mountain` submodule, which passes the API key to the candidate server.
 - The docs' instructions about the API key or the Hugging Face token, for
   example a step that would expose either.
 
