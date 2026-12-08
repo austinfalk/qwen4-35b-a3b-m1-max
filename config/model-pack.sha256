@@ -1,5 +1,11 @@
 # The pack scripts/convert.sh writes, ~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit: SHA-256 and path of every
-# file but .converted, hashed 2026-12-08 from the pack this machine serves.
+# file but .converted, hashed 2026-12-08 from the pack on this machine, which bench windows serve. Check a pack
+# against it, with PACK the pack's folder and MANIFEST this file's path:
+#     cd PACK && shasum -a 256 -c MANIFEST
+# That pack was converted by scripts/convert.py at 8e2f43d (#8), SHA-256
+# 130669f85597cf4392f7780f017f93cf17e06e1540d26f509b8cd58df5f5673d, as its .converted records. #15 (481d9b1)
+# changed only convert.py's --weights and merge paths, so the default pack's bytes are taken as the same from
+# today's convert.py, whose SHA-256 recipe.json's convert.scripts_sha256 holds (inferred, not reconverted).
 bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a  LICENSE
 33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0  chat_template.jinja
 e6d60019df2479b700341c2b0d953ff3dee36fecf6e41824a4a239489341c123  config.json

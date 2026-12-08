@@ -32,7 +32,7 @@
       "id": "Qwen4-35B-A3B-8bit",
       "make": "scripts/convert.sh",
       "manifest": "config/model-pack.sha256",
-      "manifest_sha256": "6b9312a19e569e82fd1ee7ff929d501daf8754f485dce65c728e047c805052e8",
+      "manifest_sha256": "f57fef8231b0ef0ffec8398e19d259fa99642b170bcc87d12591fd071b9e0a26",
       "convert": {
         "release": "849378c8db0d4537b7c6731738147378729d8920",
         "mlx": "0.32.5",
@@ -47,7 +47,7 @@
     "args": {},
     "env": {}
   },
-  "launch_sha256": "5e8b9fdbe895ff591081a1177252adb00867c3a7ec581d610790e14145062cd0",
+  "launch_sha256": "2ab1ea0b391af52d6a54ada5caa058f99b12a3e64f265f57eedbc4063e2e76bb",
   "needs": null,
   "bench": {
     "series": "qwen4",
