@@ -50,9 +50,10 @@ The pack `recipe.json` serves is upstream's
 at `c52b29ab`, kept at `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit` and
 checked against `config/model-pack.sha256`, whose header gives the command.
 That folder held this repo's own conversion until 2026-12-08, when
-upstream's `model-mtp.safetensors`, `README.md` and `.gitattributes` replaced
-its own. The MTP file was the only one that differed, and only in its header:
-its 70 tensors are byte-identical, and the header's metadata names no format.
+upstream's `model-mtp.safetensors` replaced its own and upstream's
+`README.md` and `.gitattributes` were added. The MTP file was the only one
+that differed, and only in its header: its 70 tensors are byte-identical,
+and the header's metadata names no format.
 `sh scripts/convert.sh` still converts the release into that folder, so
 running it would replace upstream's pack with a local conversion.
 
