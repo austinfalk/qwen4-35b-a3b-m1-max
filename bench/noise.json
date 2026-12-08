@@ -1,0 +1,51 @@
+{
+  "source": "Moved from bench/bench.py's NOISE, NOISE_KEY, NOISE_WINDOWS, NOISE_CONFOUND and NOISE_SOURCE, unchanged; NOISE_KEY's engine (a build folder) is the key's build. The key's harness adds deep-mountain's 2c88eb50d6b0, the merge of the shared harness, so rows of it and of later deep-mountain commits fall in the series",
+  "series": [
+    {
+      "key": {
+        "model": [
+          "Qwen4-35B-A3B-8bit"
+        ],
+        "build": [
+          "26.12.1-stock"
+        ],
+        "effort": [
+          "conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low thinkdef=default"
+        ],
+        "harness": [
+          "b3b56a8f60f3",
+          "56c32cc13ae6",
+          "2c88eb50d6b0"
+        ]
+      },
+      "noise": {
+        "greedy_med": 0.007,
+        "t1_med": 0.014,
+        "t1_tot": 0.01,
+        "edit_chars_med": 0.012,
+        "think_med": 0.02,
+        "think_tot": 0.014,
+        "thinkdef_med": 0.008,
+        "thinkdef_tot": 0.009,
+        "c2_aggregate": 0.005,
+        "c4_aggregate": 0.005,
+        "p3k_med": 0.013,
+        "p10k_med": 0.005,
+        "p30k_med": 0.003,
+        "follow_p3k_s": 0.027,
+        "follow_p10k_s": 0.669,
+        "follow_p30k_s": 0.574,
+        "startup_s": 0.058,
+        "depth_0": 0.034,
+        "depth_1": 0.039,
+        "drafted_per_round": 0.012,
+        "copy_per_round": 0.02
+      },
+      "windows": [
+        "w1b"
+      ],
+      "source": "6 control runs of window w1b on 2026-12-05, stock 26.12.1, the original pack",
+      "confound": "a 112 GB download ran beside its runs"
+    }
+  ]
+}

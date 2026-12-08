@@ -1,0 +1,67 @@
+{
+  "schema": "deep-mountain/recipe/v1",
+  "model": "qwen4-35b-a3b",
+  "variant": "8bit",
+  "machine": {
+    "chip": "apple-m1-max",
+    "memory_gb": 64
+  },
+  "engine": {
+    "name": "mlx-serve",
+    "git": "https://github.com/ddalcu/mlx-serve.git",
+    "tag": "v26.12.2",
+    "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
+    "patches": [],
+    "deps": {
+      "zig": {
+        "version": "0.17.0",
+        "sha256": "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+      },
+      "libllama": {
+        "version": "b12774",
+        "sha256": "d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf"
+      }
+    }
+  },
+  "weights": {
+    "source": {
+      "ref": "Qwen/Qwen4-35B-A3B@849378c8db0d4537b7c6731738147378729d8920",
+      "manifest": "config/model-source.sha256"
+    },
+    "pack": {
+      "id": "Qwen4-35B-A3B-8bit",
+      "make": "scripts/convert.sh",
+      "manifest": "config/model-pack.sha256",
+      "manifest_sha256": "6b9312a19e569e82fd1ee7ff929d501daf8754f485dce65c728e047c805052e8",
+      "convert": {
+        "release": "849378c8db0d4537b7c6731738147378729d8920",
+        "mlx": "0.32.5",
+        "mlx_lm": "9e1accb772d078c8702a5173b0ba4dfc3d50d030",
+        "mlx_lm_git": "https://github.com/jundot/mlx-lm",
+        "transformers": "5.26.0",
+        "scripts_sha256": "1c89d285c149520c36ece62b3fc630947f9f406670a68bc788a4507eefbc92bf"
+      }
+    }
+  },
+  "launch": {
+    "args": {},
+    "env": {}
+  },
+  "launch_sha256": "5e8b9fdbe895ff591081a1177252adb00867c3a7ec581d610790e14145062cd0",
+  "needs": null,
+  "bench": {
+    "series": "qwen4",
+    "noise": "bench/noise.json",
+    "settings": "bench/settings.json"
+  },
+  "evidence": {
+    "release": null,
+    "windows": [],
+    "instrument": null,
+    "kld": null,
+    "gates": null,
+    "refusals": null,
+    "decision_card": null
+  },
+  "withdrawn": null
+}

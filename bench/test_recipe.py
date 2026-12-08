@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""This repo's own consistency, which deep-mountain's bench harness takes as given: recipe.json and the bench
+settings agree with scripts/pins.sh, scripts/lib.sh and the tracked configs, and the control serves the recipe's
+launch. No server, no GPU, standard library only. Run from the repo's top level, deep-mountain at deep-mountain/:
+
+  python3 bench/test_recipe.py
+"""
+import hashlib, json, os, re, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "deep-mountain" / "bench"))
+# Results go to a scratch folder, never to the real results home.
+SCRATCH_OUT = tempfile.TemporaryDirectory()
+os.environ["BENCH_OUT"] = SCRATCH_OUT.name
+import bench as b  # noqa: E402
+
+b.use(REPO)
+RECIPE = json.loads((REPO / "recipe.json").read_text())
+SETTINGS = json.loads((REPO / RECIPE["bench"]["settings"]).read_text())
+
+
+def sh_vars(script, *names):
+    """NAME=value lines from sourcing a script of this repo in sh."""
+    out = subprocess.run(["sh", "-c", f'. "$1"; printf "%s\\n" {" ".join(f"${n}" for n in names)}', "sh",
+                          str(REPO / script)], capture_output=True, text=True, check=True,
+                         env=dict(os.environ, LLM_REPO=str(REPO))).stdout
+    return dict(zip(names, out.splitlines()))
+
+
+def sha256(path):
+    return hashlib.sha256((REPO / path).read_bytes()).hexdigest()
+
+
+class Recipe(unittest.TestCase):
+    def test_control_is_the_base(self):
+        """The tracked control serves the recipe's launch: the production binary and pack at upstream's defaults,
+        which draft with the MTP head on Metal, on 127.0.0.1:8002, with the key required from loopback too and read
+        from the environment, not argv."""
+        c = b.load(HERE / "configs" / "control.json")
+        flags = [x for f, v in RECIPE["launch"]["args"].items() for x in ([f] if v is None else [f, v])]
+        self.assertEqual(c["argv"], [os.path.expanduser(SETTINGS["bin"]), "--model", os.path.expanduser(SETTINGS["pack"]),
+                                     "--host", "127.0.0.1", "--port", "8002", "--api-key-env", "MLX_SERVE_API_KEY",
+                                     "--api-key-strict", *flags, "--log-file", "off"])
+        self.assertEqual((c["name"], c["env_all"]), ("control", RECIPE["launch"]["env"]))
+
+    def test_tracked_configs_pass(self):
+        for f in sorted((HERE / "configs").glob("*.json")):
+            with self.subTest(config=f.name):
+                self.assertEqual(b.check_config(f), [])
+
+    def test_base_runs_the_pinned_stock_build(self):
+        """The production binary is where bench/build.sh puts the stock build of the recipe's tag, and the pack is
+        the one the recipe names, where scripts/convert.sh writes it."""
+        self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{RECIPE['engine']['tag'][1:]}-stock/mlx-serve")
+        self.assertEqual(SETTINGS["pack"], f"~/.mlx-serve/models/local/{RECIPE['weights']['pack']['id']}")
+        self.assertEqual(RECIPE["engine"]["patches"], [])
+
+    def test_recipe_agrees_with_the_pins(self):
+        """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,
+        its downloads, the release, and the converter's pins and script for the pack."""
+        p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
+                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "MLX_VERSION",
+                    "MLXLM_GIT", "MLXLM_COMMIT", "TRANSFORMERS_VERSION")
+        e = RECIPE["engine"]
+        self.assertEqual((e["git"], e["tag"], e["commit"]), (p["MLX_SERVE_GIT"], p["MLX_SERVE_TAG"], p["MLX_SERVE_COMMIT"]))
+        self.assertEqual(e["deps"]["zig"], {"version": p["ZIG_VERSION"], "sha256": p["ZIG_SHA256"]})
+        self.assertEqual(e["deps"]["libllama"]["sha256"], p["LLAMA_DYLIB_SHA256"])
+        w = RECIPE["weights"]
+        self.assertEqual(w["source"]["ref"], f"{p['LLM_SOURCE_REPO']}@{p['LLM_SOURCE_REVISION']}")
+        self.assertEqual(w["pack"]["convert"], {"release": p["LLM_SOURCE_REVISION"], "mlx": p["MLX_VERSION"],
+                                                "mlx_lm": p["MLXLM_COMMIT"], "mlx_lm_git": p["MLXLM_GIT"],
+                                                "transformers": p["TRANSFORMERS_VERSION"],
+                                                "scripts_sha256": sha256("scripts/convert.py")})
+
+    @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
+    def test_paths_agree_with_lib(self):
+        """The production binary and pack, the corpus's source tree, the lock and probe's python (scripts/convert.sh's
+        venv) are the paths lib.sh's scripts use."""
+        v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "MODELS", "GPU_LOCK")
+        self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
+        self.assertEqual(f"{v['MODELS']}/local/{RECIPE['weights']['pack']['id']}", os.path.expanduser(SETTINGS["pack"]))
+        self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
+        self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
+        self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())
+        self.assertEqual(f"{v['MLX_SERVE_HOME']}/venv-qwen4-convert/bin/python",
+                         os.path.expanduser(SETTINGS["python"]["mlx"]))
+
+    def test_edit_targets(self):
+        """Each edit names a file of this repo that holds the old name as the edit workload reads it (at the panel's
+        edit commit, or as it stands when that is null), only ever as a whole name, and not the new one: the rename
+        is unambiguous and changes the file."""
+        for path, old, new in SETTINGS["panel"]["edits"]["files"]:
+            with self.subTest(path=path):
+                src = b.edit_source(path)
+                whole = re.findall(rf"(?<![A-Za-z0-9_]){re.escape(old)}(?![A-Za-z0-9_])", src)
+                self.assertGreater(len(whole), 1)
+                self.assertEqual(len(whole), src.count(old))
+                self.assertNotIn(new, src)
+
+
+if __name__ == "__main__":
+    unittest.main()
