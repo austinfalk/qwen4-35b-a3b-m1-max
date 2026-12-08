@@ -58,6 +58,13 @@ class Recipe(unittest.TestCase):
         self.assertLessEqual(set(b.NOISE), {m for m, _ in b.METRICS})
         self.assertLessEqual(MEASURED_NOISE, set(b.NOISE))
 
+    def test_bench_holds_no_config_outside_configs(self):
+        """A window resolves a step's config against bench/ as well as bench/configs/, and the scope rule watches
+        only bench/configs/: the only JSON tracked in bench/ itself is the settings and noise the recipe names."""
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", ":(glob)bench/*.json"], capture_output=True,
+                                 text=True, check=True).stdout.split()
+        self.assertEqual(sorted(tracked), sorted([RECIPE["bench"]["settings"], RECIPE["bench"]["noise"]]))
+
     def test_tracked_configs_pass(self):
         for f in sorted((HERE / "configs").glob("*.json")):
             with self.subTest(config=f.name):
