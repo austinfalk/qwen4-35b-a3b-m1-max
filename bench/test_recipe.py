@@ -19,6 +19,11 @@ import bench as b  # noqa: E402
 b.use(REPO)
 RECIPE = json.loads((REPO / "recipe.json").read_text())
 SETTINGS = json.loads((REPO / RECIPE["bench"]["settings"]).read_text())
+# The 21 metrics whose noise window w1b measured (bench/noise.json): the noise may gain metrics, never lose one.
+MEASURED_NOISE = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_med", "think_tot", "thinkdef_med",
+                  "thinkdef_tot", "c2_aggregate", "c4_aggregate", "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s",
+                  "follow_p10k_s", "follow_p30k_s", "startup_s", "depth_0", "depth_1", "drafted_per_round",
+                  "copy_per_round"}
 
 
 def sh_vars(script, *names):
@@ -45,14 +50,13 @@ class Recipe(unittest.TestCase):
                                      "--api-key-strict", *flags, "--log-file", "off"])
         self.assertEqual((c["name"], c["env_all"]), ("control", RECIPE["launch"]["env"]))
 
-    def test_the_noise_covers_every_metric_a_row_carries(self):
-        """The harness reads the recipe, settings and noise without a problem, and the noise has every metric this
-        model's rows carry, which compare judges only with it: the panel's, and the mechanism metrics the drafter
-        logs (MTP logs no plain step, so neither plain_step_ms nor plain_share)."""
+    def test_the_noise_holds_known_metrics_and_drops_none(self):
+        """The harness reads the recipe, settings and noise without a problem, every noise metric is one it knows,
+        and none of the 21 measured in w1b is gone. A metric with no noise is not judged, so a harness may bring a
+        metric before this repo measures its noise."""
         self.assertEqual(b.PROBLEMS, [])
-        logged = b.server_stats("")
-        logged = {**logged, **logged.get("spec", {})}
-        self.assertEqual(set(b.NOISE), {m for m, _ in b.METRICS if m not in b.MECHANISM or m in logged})
+        self.assertLessEqual(set(b.NOISE), {m for m, _ in b.METRICS})
+        self.assertLessEqual(MEASURED_NOISE, set(b.NOISE))
 
     def test_tracked_configs_pass(self):
         for f in sorted((HERE / "configs").glob("*.json")):
