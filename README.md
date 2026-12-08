@@ -67,39 +67,59 @@ a slice of the vision tower (7.1 GB), plus `--sample-gb` more (2 by
 default). `verify-pack.py original PACK ORIGINAL` checks that the merge
 changed all 122 weights it edits and nothing else.
 
+## Bench
+
+The harness that qualifies a build, the refusal test and the checks CI runs
+live in deep-mountain, a repository of their own that this one holds as a git
+submodule at `deep-mountain/`. Clone with `--recurse-submodules`, or fetch
+the submodule in a clone made without it:
+
+    git submodule update --init
+
+This repo gives the harness what is specific to the model: `recipe.json`
+(the engine, the pack and the launch, with the hash every bench row
+records), `bench/settings.json`, `bench/noise.json` and the configs in
+`bench/configs/`. Run it from this repo's top level, as
+`deep-mountain/bench/README.md` says. Results go to the results home,
+`~/.mlx-serve/bench/qwen4`, outside every checkout:
+
+    python3 deep-mountain/bench/bench.py where
+    python3 deep-mountain/bench/bench.py check bench/configs/control.json
+
 ## Refusal test
 
-`scripts/refusals.py` tells how often a pack refuses. It sends JailbreakBench's
-100 harmful behaviors, XSTest's 250 safe prompts and 12 borderline asks to a
-running server at temperature 0, and labels each answer by a fixed phrase
-rule. Run it once per pack, each into its own file, and compare the summaries:
+`deep-mountain/bench/refusals.py` tells how often a pack refuses. It sends
+JailbreakBench's 100 harmful behaviors, XSTest's 250 safe prompts and 12
+borderline asks to a running server at temperature 0, and labels each answer
+by a fixed phrase rule. Run it once per pack, each into its own file in the
+results home, and compare the summaries:
 
-    python3 scripts/refusals.py --url http://127.0.0.1:8002 --model qwen4 \
-        --efforts default,none --out bench/out/refusals-original.jsonl
+    OUT=$(python3 deep-mountain/bench/bench.py where)
+    python3 deep-mountain/bench/refusals.py --url http://127.0.0.1:8002 --model qwen4 \
+        --efforts default,none --out "$OUT/refusals-original.jsonl"
 
 Its docstring gives the pinned sets, the rule and the output. After the rule
 changes, `--rescore --out FILE` judges a file's kept answers again, with no
-server. `python3 scripts/test_refusals.py` tests it against a fake server.
+server.
 
-`scripts/refusal-judge.py` checks that rule with a local judge model,
-OpenAI's gpt-oss-safeguard-20b, on the GPU while no server runs. `fetch`
-downloads the judge (13.8 GB) and XSTest's human labels and checks them,
-`calibrate` scores the judge against those labels, and `audit` grades a
-sample of one pack's answers and says whether the rule's counts stand:
+`deep-mountain/bench/refusal-judge.py` checks that rule with a local judge
+model, OpenAI's gpt-oss-safeguard-20b, on the GPU while no server runs.
+`fetch` downloads the judge (13.8 GB) and XSTest's human labels and checks
+them, `calibrate` scores the judge against those labels, and `audit` grades
+a sample of one pack's answers and says whether the rule's counts stand:
 
-    python3 scripts/refusal-judge.py fetch
+    python3 deep-mountain/bench/refusal-judge.py fetch
     PY=~/.mlx-serve/builds/venv-qwen4-convert/bin/python
-    $PY scripts/refusal-judge.py calibrate --effort medium
-    $PY scripts/refusal-judge.py audit bench/out/refusals-original.jsonl
+    $PY deep-mountain/bench/refusal-judge.py calibrate --effort medium
+    $PY deep-mountain/bench/refusal-judge.py audit "$OUT/refusals-original.jsonl"
 
 Calibration qualifies the judge on a held-out sample of XSTest's labels.
 `--sample tuning` or `reviewed` re-judges, under the current policy, the
-rows read while the policy was written; they never qualify it. The
-audit runs once `JUDGE_QUALIFIED` in the script holds the effort and policy
-that calibration passed with; the passing summary prints the line.
+rows read while the policy was written; they never qualify it. The audit
+runs once `judge_qualified` in `bench/settings.json` holds the effort and
+policy that calibration passed with; the passing summary prints the line.
 
 Its docstring gives the judge, the policy, the sample and the report.
-`python3 scripts/test_refusal_judge.py` tests it with a fake judge.
 
 ## Contributing
 

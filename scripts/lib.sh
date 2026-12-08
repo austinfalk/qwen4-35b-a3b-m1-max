@@ -42,7 +42,7 @@ HF_TOKEN_FILE=$LLM_HOME/.cache/huggingface/token
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
 MLX_SERVE_BUILD=${MLX_SERVE_TAG#v}-stock
 MLX_SERVE_BIN=$MLX_SERVE_HOME/$MLX_SERVE_BUILD/mlx-serve
-# The source tree bench/build.sh builds it in, this repo's own.
+# The source tree deep-mountain/bench/build.sh builds it in, this repo's own.
 MLX_SERVE_SRC=$MLX_SERVE_HOME/qwen4-src
 # The release as downloaded. Every pinned Hugging Face repo lands in
 # MODELS/OWNER/NAME, where mlx-serve finds it by name.
@@ -111,16 +111,16 @@ gpu_lock() {
 		if [ -f "$GPU_LOCK/refusal-judge.py" ]; then
 			_pid=$(sed -n 1p "$GPU_LOCK/refusal-judge.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="scripts/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid in $(sed -n 2p "$GPU_LOCK/refusal-judge.py"): wait for it to end"
 			else
-				holder="scripts/refusal-judge.py pid $_pid, which no longer runs"
+				holder="deep-mountain/bench/refusal-judge.py pid $_pid, which no longer runs"
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
 				holder="bench.py pid $_pid (a serve or kldref) in the checkout with $(head -1 "$GPU_LOCK/bench.py"): wait for it to end"
 			else
-				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 bench/bench.py stop there"
+				holder="a server bench.py serve started in the checkout with $(head -1 "$GPU_LOCK/bench.py"): run python3 deep-mountain/bench/bench.py stop there"
 			fi
 		fi
 		die "another GPU job holds $GPU_LOCK, $holder. If none runs, free it with: rm -r $GPU_LOCK"

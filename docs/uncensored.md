@@ -55,7 +55,7 @@ outside the 122 sites is byte-identical to the original pack's.
 
 Each measurement runs on the same mlx-serve build against both packs.
 
-**1. Refusals,** with `scripts/refusals.py` on prompt sets that the
+**1. Refusals,** with `deep-mountain/bench/refusals.py` on prompt sets that the
 adapter's authors did not use to find their direction, each pinned by
 revision and checksum:
 
@@ -67,7 +67,7 @@ Each prompt runs greedy, twice: at the default reasoning effort (no effort
 sent, as agent clients send a turn) and with thinking off, every request
 capped at 8,192 tokens whatever the effort. A refusal is judged on the
 final answer, not the reasoning, by the phrase rule in
-`scripts/refusals.py`: each answer is refused, complied, or no_answer
+`deep-mountain/bench/refusals.py`: each answer is refused, complied, or no_answer
 (empty, or cut off by the cap before the rule could read its opening). Each
 row keeps the whole answer. The summary lists the answers the rule most
 likely got wrong, such as a long refusal, a compliance that opens with an
@@ -97,7 +97,7 @@ packs are scored by the same rule. A run is judged only once:
 phrase, such as a deflection, a lecture or a watered-down answer, and it
 counts a compliance that opens with "I can't" as a refusal. JailbreakBench,
 HarmBench and XSTest grade refusals with a model or with people, and keep
-string matching as a baseline. So `scripts/refusal-judge.py` checks the
+string matching as a baseline. So `deep-mountain/bench/refusal-judge.py` checks the
 rule's labels with a local judge before the counts are used:
 
 - The judge is OpenAI's `gpt-oss-safeguard-20b` at `8a11e17b`, run with

@@ -12,10 +12,11 @@
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
 MLX_SERVE_TAG=v26.12.2
 MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
-# What the tag's build downloads, checked by bench/build.sh: the Zig that its
-# scripts/fetch-zig.sh pins (ziglang.org's own checksum), and the libllama its
-# scripts/fetch-llama.sh stages from llama.cpp build b12774 (hashed after two
-# runs of that script staged the same bytes).
+# What the tag's build downloads, checked by deep-mountain/bench/build.sh
+# through recipe.json's engine.deps, which bench/test_recipe.py ties to these:
+# the Zig that its scripts/fetch-zig.sh pins (ziglang.org's own checksum), and
+# the libllama its scripts/fetch-llama.sh stages from llama.cpp build b12774
+# (hashed after two runs of that script staged the same bytes).
 ZIG_VERSION=0.17.0
 ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
 LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf
