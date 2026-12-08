@@ -111,7 +111,7 @@ This repo gives the harness what is specific to the model: `recipe.json`
 records), `bench/settings.json`, `bench/noise.json` and the configs in
 `bench/configs/`. Run it from this repo's top level, as
 `deep-mountain/bench/README.md` says. Results go to the results home,
-`~/.mlx-serve/bench/qwen4`, outside every checkout:
+`~/.deep-mountain/bench/qwen4` (`~/.mlx-serve/bench/qwen4` links to it once `sh deep-mountain/bench/migrate-home.sh` has run), outside every checkout:
 
     python3 deep-mountain/bench/bench.py where
     python3 deep-mountain/bench/bench.py check bench/configs/control.json
