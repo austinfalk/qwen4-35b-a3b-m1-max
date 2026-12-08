@@ -15,7 +15,8 @@ RECIPE = {"engine": {"name": "mlx-serve", "tag": "v1", "patches": []},
           "launch": {"args": {}, "env": {}}, "launch_sha256": "a" * 64,
           "bench": {"series": "s", "noise": "bench/noise.json", "settings": "bench/settings.json"}, "evidence": None}
 SETTINGS = {"model": "m", "port": 8002, "bin": "~/b/mlx-serve", "pack": "~/p", "src": "~/src", "reference": None,
-            "python": {"mlx": "~/v/bin/python"}, "panel": {"name": "p1", "efforts": {"think": "low"}},
+            "python": {"mlx": "~/v/bin/python"},
+            "panel": {"name": "p1", "efforts": {"think": "low"}, "edits": {"files": [["a.py", "old", "new"]]}},
             "watch": {"match": "fix", "hf": {"o/n": "d" * 40}}}
 NOISE = {"source": "rows", "series": [{"key": {"model": ["P"], "harness": ["aaaaaaaaaaaa"]},
                                        "noise": {"greedy_med": 0.007}, "windows": ["w1"]},
@@ -134,7 +135,7 @@ class Scope(unittest.TestCase):
 
     def test_settings_beside_a_move(self):
         """A key new at HEAD (a harness's opt-in setting) and where the files are pass; a changed or removed value
-        fails, even one that measures nothing (the port, the model)."""
+        fails, even one that measures nothing (the port, the model), and so does a list that grows or shrinks."""
         passes = [("a new key", lambda s: s.update(new_gate={"bound": 1})),
                   ("a new nested key", lambda s: s["panel"]["efforts"].update(depth="none"))]
         passes += [(key, lambda s, key=key, value=value: s.update({key: value})) for key, value in (
@@ -143,6 +144,8 @@ class Scope(unittest.TestCase):
         fails = [("a changed value", lambda s: s["panel"]["efforts"].update(think="high")),
                  ("a removed nested key", lambda s: s["panel"]["efforts"].pop("think")),
                  ("a removed key", lambda s: s.pop("panel")),
+                 ("a list grown", lambda s: s["panel"]["edits"]["files"].append(["b.py", "old", "new"])),
+                 ("a list shrunk", lambda s: s["panel"]["edits"]["files"].clear()),
                  ("the port", lambda s: s.update(port=8003)),
                  ("the model", lambda s: s.update(model="m2"))]
         for what, change in passes:
