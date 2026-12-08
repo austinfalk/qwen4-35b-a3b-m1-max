@@ -12,9 +12,11 @@
 #     the others use start_job and stop_job, which wait for the job to go
 #   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
 #     cannot boot production under a bench window
-# With BASE, the files changed since BASE, once BASE has the harness:
-#   - a change to the harness does not ride with a change to what it measures
-#     (patches/, bench/configs/)
+# With BASE, the commits since BASE, once BASE holds the harness (the
+# deep-mountain submodule):
+#   - a move of the deep-mountain pointer does not ride with a change to what
+#     the harness measures (patches/, bench/configs/, or recipe.json's engine,
+#     weights or launch, which its launch_sha256 hashes)
 #
 # POSIX sh, and it sources nothing, so it also runs on Linux.
 set -u
@@ -50,15 +52,17 @@ for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); d
 	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
 done
 
-# The change that adds the harness brings its first configs with it.
+# The change that adds the submodule brings the recipe with it.
 scope=
-if [ $# -gt 0 ] && git cat-file -e "$1:bench/bench.py" 2>/dev/null; then
+if [ $# -gt 0 ] && git ls-tree "$1" -- deep-mountain | grep -q .; then
 	scope=', harness PR scope'
-	changed=$(git diff --name-only "$1"...HEAD) || exit 1
-	harness=$(printf '%s\n' "$changed" | grep -E '^bench/((bench|corpus|test_bench)\.py|(window|build)\.sh)$')
-	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/)')
-	if [ -n "$harness" ] && [ -n "$measured" ]; then
-		fail "the harness ($(echo "$harness" | tr '\n' ' ')) changes with what it measures ($(echo "$measured" | tr '\n' ' ')): open them as two PRs"
+	base=$(git merge-base "$1" HEAD) || exit 1
+	changed=$(git diff --name-only "$base" HEAD) || exit 1
+	measured=$(printf '%s\n' "$changed" | grep -E '^(patches/|bench/configs/)' | tr '\n' ' ')
+	launch() { git show "$1:recipe.json" 2>/dev/null | grep '"launch_sha256"'; }
+	[ "$(launch "$base")" = "$(launch HEAD)" ] || measured="${measured}recipe.json's engine, weights or launch"
+	if printf '%s\n' "$changed" | grep -qx 'deep-mountain' && [ -n "$measured" ]; then
+		fail "the harness (the deep-mountain pointer) moves with what it measures ($measured): open them as two PRs"
 	fi
 fi
 

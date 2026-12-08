@@ -22,6 +22,7 @@ run python3 bench/test_bench.py
 run python3 scripts/test_refusals.py
 run python3 scripts/test_refusal_judge.py
 run python3 scripts/test_weight_diff.py
+run python3 scripts/test_check_rules.py
 run python3 scripts/test_default_model.py
 run python3 scripts/test_pr_body.py
 run sh scripts/check-public.sh
