@@ -57,25 +57,44 @@ before the band existed; that reading is pending the full-text band.
 ## The noise
 
 `bench/noise.json`, and the table below, are this repo's: `bench.py noise`
-over the 6 control runs of window w1b (2026-12-05, stock 26.12.1, the
-original pack at release defaults). A 112 GB download ran beside those
-runs, and they are one window, so compare gives no verdict on it. The
-follow-up times jump from about 0.16 s to 0.5 s in one run of six, so their
-noise is too large to resolve any change: they decide nothing. The runs an
-arm that resolve 3% (`bench.py plan 3%`), at that noise:
+over six panels of config `q8`, ledger rows 34-36 in window nq8a and 37-39
+in nq8b (2026-12-08 and 09). `q8` is the 8-bit pack at dd863408 on stock
+26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and the prefix
+cache at its auto size. No row is flagged, and no GPU fault came during
+either window. The series holds for that pack's folder
+(`Qwen4-35B-A3B-MLX-Serve-8bit`), build `26.12.2-stock`, panel `qwen4-1`
+at its efforts, and a harness that descends from deep-mountain's 0015267.
+It replaced window w1b's series (26.12.1, the older pack folder, a download
+beside its runs), which judged nothing. The runs an arm that resolve 3%
+(`bench.py plan 3%`):
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 0.7%, 1.4% | 2 |
-| `t1_tot` | 1.0% | 2 |
-| `edit_chars_med` | 1.2% | 2 |
-| `thinkdef_med`, `thinkdef_tot` | 0.8%, 0.9% | 2 |
-| `think_med`, `think_tot` | 2.0%, 1.4% | 4, 2 |
-| `c2_aggregate`, `c4_aggregate` | 0.5%, 0.5% | 2 |
-| `p3k_med`, `p10k_med`, `p30k_med` | 1.3%, 0.5%, 0.3% | 2 |
-| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 2.7%, 67%, 57% | 7, more than any window |
-| `depth_0`, `depth_1` | 3.4%, 3.9% | 11, 14 |
-| `drafted_per_round`, `copy_per_round` | 1.2%, 2.0% | 2, 4 |
+| `greedy_med`, `t1_med` | 1.0%, 1.6% | 2, 3 |
+| `t1_tot` | 1.3% | 2 |
+| `edit_chars_med` | 1.3% | 2 |
+| `thinkdef_med`, `thinkdef_tot` | 1.0%, 1.4% | 2 |
+| `think_med`, `think_tot` | 2.3%, 2.1% | 5, 4 |
+| `c2_aggregate`, `c4_aggregate` | 0.4%, 0.2% | 2 |
+| `p3k_med`, `p10k_med`, `p30k_med` | 2.9%, 0.7%, 1.3% | 8, 2, 2 |
+| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 3.3%, 4.7%, 6.7% | 10, 20, 40 |
+| `depth_0`, `depth_1` | 6.0%, 9.3% | 32, 77 |
+| `drafted_per_round`, `copy_per_round` | 9.3%, 1.2% | 77, 2 |
+| `startup_s` | 5.8% | not a keep metric |
 
-At those runs a real 3% change passes about half the time; twice the runs
-make it about 80%.
+Six panels give each figure one standard error of about 32%; its 95% range
+is about 0.6 to 2.4 times the figure. Notes:
+
+- The follow-up times are recorded to two decimals on values of 0.15-0.21
+  s, so one step is 5-7% of them: their noise is mostly that rounding.
+- `p3k_med`'s 2.9% rests on one run, row 38 (676.7 tok/s against
+  715.6-732.7).
+- `drafted_per_round` (1.23-1.56) and the depth decodes swing with MTP's
+  draft width, which mlx-serve picks from round times it measures as it
+  runs, so they resolve only large changes. Judge a drafting change on
+  `thinkdef_med` and the gates.
+- Window nq8a against nq8b (rows 34-36 against 37-39) reads `CONFIRM` on a
+  `follow_p30k_s` loss of 11.1%, over its 10.9% bar: two 0.01 s steps.
+
+At the runs an arm the table gives, a real 3% change passes about half
+the time; twice the runs make it about 80%.
