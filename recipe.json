@@ -37,11 +37,12 @@
     "args": {
       "--ctx-size": "262144",
       "--kv-quant": "8",
-      "--prefix-cache-mem": "8GB"
+      "--prefix-cache-mem": "8GB",
+      "--warmup-full": null
     },
     "env": {}
   },
-  "launch_sha256": "533a687e29214e5391dd8b22da70391b404218709707582cd151b39ea93323ed",
+  "launch_sha256": "9200a24ef9aec7115eb0c593ba61a6e41da112f63cd74caecdfc2dfa66589c66",
   "needs": {
     "memory_gb": 53.2,
     "disk_gb": 56.7,

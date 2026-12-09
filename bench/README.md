@@ -61,7 +61,7 @@ over nine panels of config `q8`, ledger rows 28, 30 and 32 in window oq1
 (2026-12-08, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in
 nq8b (2026-12-08 and 09; nq8b began 50 s after nq8a ended). `q8` is a
 config in the results home, not tracked here: the 8-bit pack at dd863408
-on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and, in
+on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8 --warmup-full`, vision on and, in
 those rows, the prefix cache at its auto size. Those configs `set` flags
 on top of production, so under this recipe they inherit
 `--prefix-cache-mem 8GB` and no longer reproduce the arm these rows
