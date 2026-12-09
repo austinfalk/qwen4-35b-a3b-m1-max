@@ -1,52 +1,57 @@
 {
-  "source": "Moved from bench/bench.py's NOISE, NOISE_KEY, NOISE_WINDOWS, NOISE_CONFOUND and NOISE_SOURCE, unchanged; NOISE_KEY's engine (a build folder) is the key's build. The key's harness adds deep-mountain's 2c88eb50d6b0, the merge of the shared harness, so rows of it and of later deep-mountain commits fall in the series",
+  "source": "bench.py noise over nine panels of the 8-bit pack at dd863408 on stock 26.12.2, served with --ctx-size 262144 and --kv-quant 8, over windows oq1, nq8a and nq8b on deep-mountain's harness; it replaces window w1b's series",
   "series": [
     {
       "key": {
         "model": [
-          "Qwen4-35B-A3B-8bit"
+          "Qwen4-35B-A3B-MLX-Serve-8bit"
+        ],
+        "release": [
+          "26.12.2"
         ],
         "build": [
-          "26.12.1-stock"
+          "26.12.2-stock"
+        ],
+        "panel": [
+          "qwen4-1"
         ],
         "effort": [
           "conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low thinkdef=default"
         ],
         "harness": [
-          "b3b56a8f60f3",
-          "56c32cc13ae6",
-          "2c88eb50d6b0",
           "0015267399a7"
         ]
       },
       "noise": {
-        "greedy_med": 0.007,
-        "t1_med": 0.014,
-        "t1_tot": 0.01,
+        "greedy_med": 0.01,
+        "t1_med": 0.018,
+        "t1_tot": 0.011,
         "edit_chars_med": 0.012,
-        "think_med": 0.02,
-        "think_tot": 0.014,
-        "thinkdef_med": 0.008,
-        "thinkdef_tot": 0.009,
-        "c2_aggregate": 0.005,
-        "c4_aggregate": 0.005,
-        "p3k_med": 0.013,
-        "p10k_med": 0.005,
-        "p30k_med": 0.003,
-        "follow_p3k_s": 0.027,
-        "follow_p10k_s": 0.669,
-        "follow_p30k_s": 0.574,
-        "startup_s": 0.058,
-        "depth_0": 0.034,
-        "depth_1": 0.039,
-        "drafted_per_round": 0.012,
-        "copy_per_round": 0.02
+        "think_med": 0.038,
+        "think_tot": 0.03,
+        "thinkdef_med": 0.015,
+        "thinkdef_tot": 0.016,
+        "c2_aggregate": 0.004,
+        "c4_aggregate": 0.003,
+        "p3k_med": 0.023,
+        "p10k_med": 0.014,
+        "p30k_med": 0.015,
+        "follow_p3k_s": 0.028,
+        "follow_p10k_s": 0.042,
+        "follow_p30k_s": 0.069,
+        "startup_s": 0.089,
+        "depth_0": 0.057,
+        "depth_1": 0.075,
+        "drafted_per_round": 0.078,
+        "copy_per_round": 0.016
       },
       "windows": [
-        "w1b"
+        "nq8a",
+        "nq8b",
+        "oq1"
       ],
-      "source": "6 control runs of window w1b on 2026-12-05, stock 26.12.1, the original pack",
-      "confound": "a 112 GB download ran beside its runs"
+      "source": "Nine panels of config q8 (the pack ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit at dd863408, --ctx-size 262144 --kv-quant 8, vision on, the prefix cache at its auto size), on stock 26.12.2 and deep-mountain harness 0015267: ledger rows 28, 30 and 32 in window oq1 (2026-12-08 19:00-20:04, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in nq8b (22:44-00:12; nq8b began 50 s after nq8a ended). No row is flagged and no GPU fault came during any of the three windows. The key names the pack's folder and no launch args.",
+      "confound": null
     }
   ]
 }
