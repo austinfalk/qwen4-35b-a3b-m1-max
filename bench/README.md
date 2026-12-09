@@ -90,7 +90,7 @@ range is about 0.7 to 1.9 times the figure. Notes:
 - The follow-up times are recorded to two decimals on values of 0.15-0.21
   s, so one step is 5-7% of them. Rounding alone can explain
   `follow_p3k_s`, which takes two values; `follow_p10k_s` and
-  `follow_p30k_s` spread over three and four steps, so most of their
+  `follow_p30k_s` spread over two and four steps, so most of their
   noise is real.
 - Three figures lean on one run: `drafted_per_round` on row 34 (1.564
   against 1.233-1.363; 3.9% without it), `depth_0` on row 39 (44.5 tok/s;
@@ -104,7 +104,7 @@ range is about 0.7 to 1.9 times the figure. Notes:
   `thinkdef_med` and the gates.
 - Same-setup A/As under these figures: nq8a against nq8b reads `NEUTRAL`;
   oq1 against nq8a, nq8b or both reads `CONFIRM` on a `think_tot` loss of
-  6.2% (ratio 0.957, bar 4.2%), the earliest window reasoning faster.
+  6.2% (ratio 0.957-0.958, bar 4.2-4.9%), the earliest window reasoning faster.
 - Only this pack folder is in the series. Rows of the recipe's pack
   folder (`Qwen4-35B-A3B-8bit`, served by `bench/configs/control.json`
   until the recipe moves), the uncensored pack and the oQ6e pack get no
