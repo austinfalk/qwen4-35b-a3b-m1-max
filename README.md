@@ -13,8 +13,13 @@ This repository is a sibling of `inkling-2-mini-m1-max`, which serves Inkling
 API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
 
 **Status:** the study is starting. The 8-bit pack is upstream's published
-one (`config/model-pack.sha256`), and only bench windows serve it: nothing
-here runs in production yet.
+one (`config/model-pack.sha256`). `recipe.json` names the launch that
+qualified on this Mac, with the gaps `needs.measured` lists: no recorded
+row carries its `launch_sha256` yet, and window `cgm` failed the deepest of
+three needles on its follow-up, which asks at effort none which of the three
+retrieved codes comes last in alphabetical order - the model's miss, not the
+launch's. Installing it as the machine's own server is still a step nobody
+has taken.
 
 ## Downloads
 
@@ -27,7 +32,7 @@ MANIFEST` with the values of its row (docs/uncensored.md gives it whole).
 
 | Source | Revision | Size | Manifest | Why |
 |---|---|---|---|---|
-| [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | `849378c8` | 113.7 GB, 54 files | `model-source.sha256` | The release, BF16, n-gram table included |
+| [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | `c93e56b8` | 113.7 GB, 54 files | `model-source.sha256` | The release, BF16, n-gram table included, Qwen's updated MTP weights included |
 | [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF), the LoRA, card and license only | `17a6bb31` | 107 MB | `adapter-atomicchat.sha256` | The uncensoring adapter, rank 1, merged at scale 1.8 |
 | [OBLITERATUS/Qwen4-35B-A3B-OBLITERATED](https://huggingface.co/OBLITERATUS/Qwen4-35B-A3B-OBLITERATED), the weights, configs and tokenizer only | `f0e908cc` | 111.9 GB, 10 files | `model-obliterated.sha256` | An edited checkpoint of the release, measured beside AtomicChat's for comparison |
 
@@ -47,31 +52,39 @@ scripts never print it.
 
 The pack `recipe.json` serves is upstream's
 [ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit)
-at `c52b29ab`, kept at `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit` and
-checked against `config/model-pack.sha256`, whose header gives the command.
-That folder held this repo's own conversion until 2026-12-08, when
-upstream's `model-mtp.safetensors` replaced its own and upstream's
-`README.md` and `.gitattributes` were added. The MTP file was the only one
-that differed, and only in its header: upstream's lists the 70 tensors in
-another order, so their offsets and the header's length differ, its data
-starts 64-byte aligned where ours did not, and its metadata names no format.
-Every tensor's name, dtype, shape and bytes are the same.
-`sh scripts/convert.sh` still converts the release into that folder, so
-running it would replace upstream's pack with a local conversion.
+at `dd863408`, served from `~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`,
+where `fetch.sh` puts it, and checked against `config/model-pack.sha256`,
+whose header gives the command. Two files moved between `c52b29ab`, the
+earlier pin, and `dd863408`: the pack's own `README.md`, and
+`model-mtp.safetensors`, a different MTP head rather than a re-export.
+The pack's own commit `9b3ef1d4` titles that change "MTP head: Qwen 12/07
+update (e45bb952)", so `weights.source` pins `c93e56b8`, the release's
+newest revision as of 2026-12-09, whose three `mtp.*`-bearing shards hold the same bytes as
+`e45bb952`'s. Every ledger row of this pack served `dd863408`, from
+2026-12-08 on, and its noise, gates and KLD are this recipe's evidence;
+rows of the other packs beside it served their own.
 
-On a fresh machine, fetch upstream's pack at the pin and move it into that
-folder, about 61 GB. The bench's noise key names a pack by its folder: today
-it names `Qwen4-35B-A3B-MLX-Serve-8bit` (dd863408, measured in that folder
-under `models/ddalcu/`), so rows of the folder below get no verdict until
-the recipe moves to that pack.
+`~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit` still holds this repo's own
+conversion of the release, with upstream's `model-mtp.safetensors` at
+`c52b29ab` copied over its own on 2026-12-08, so it carries the head the
+release has replaced and is a candidate for deletion. Before that copy its
+MTP file was the only file that differed from that revision, and only in
+its header (another tensor order, so other offsets and header length,
+64-byte aligned data, no format in its metadata; every tensor's name,
+dtype, shape and bytes the same); what it holds now is upstream's own file.
+`sh scripts/convert.sh` still converts the release into that folder, from
+the source pin, so a fresh conversion would carry the new head. The recipe
+no longer serves it.
+
+On a fresh machine, fetch upstream's pack at the pin, about 61 GB. The
+bench's noise key names a pack by its folder, and names this one, so
+production's rows are judged against it. The key leaves out the launch
+args, which this recipe now sets, so rows at the 8 GB prefix cache read a
+noise measured at the cache's auto size.
 
 ```sh
 sh scripts/fetch.sh ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit \
-	c52b29abfbdc0d25185529f6d19aa3808c6ea69e config/model-pack.sha256
-mkdir -p ~/.mlx-serve/models/local
-[ ! -e ~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit ] &&
-	mv ~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit \
-		~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit
+	dd863408fa326a58cb2ee17611d85a2a25a81aac config/model-pack.sha256
 ```
 
 `fetch.sh` checks every file's SHA-256 against the manifest, which leaves
@@ -93,7 +106,11 @@ upstream's [8-bit pack](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8b
 the vision tower stays BF16 and the MTP head ships in
 `model-mtp.safetensors`, quantized on the CPU as upstream's was.
 `python3 scripts/verify-pack.py upstream PACK` checks the original's layout
-and small files against upstream's pack, and the bytes of layers 0, 1, 3
+and small files against upstream's pack at the pin. It compares pack with
+pack, never the release, and always reads the MTP head, so it exits 1
+against `models/local/Qwen4-35B-A3B-8bit`, whose head is the replaced one;
+a conversion from the source pin is what it would accept. It reads the
+bytes of layers 0, 1, 3
 and 39, the first n-gram table, the MTP head, the embedding, the LM head and
 a slice of the vision tower (7.1 GB), plus `--sample-gb` more (2 by
 default). `verify-pack.py original PACK ORIGINAL` checks that the merge

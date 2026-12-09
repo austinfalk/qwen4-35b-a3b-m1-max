@@ -51,6 +51,13 @@ the sibling repo's merge. The MTP head is the release's, unedited, in both
 packs. `scripts/verify-pack.py original` then checks that every tensor
 outside the 122 sites is byte-identical to the original pack's.
 
+Since the source pin moved to `c93e56b8`, a fresh merge carries the
+release's updated MTP head while `~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit`
+still holds `c52b29ab`'s, so that check would report the head's 70 `mtp.*`
+tensors as changed outside the 122 sites. Convert the base again from the
+same pin before comparing, and read the figures below as measured on packs
+built from `849378c8`.
+
 ## The qualification
 
 Each measurement runs on the same mlx-serve build against both packs.
