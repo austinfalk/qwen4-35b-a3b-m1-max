@@ -44,9 +44,9 @@ class Recipe(unittest.TestCase):
 
     @needs_harness
     def test_control_is_the_base(self):
-        """The tracked control serves the recipe's launch: the production binary and pack at upstream's defaults,
-        which draft with the MTP head on Metal, on 127.0.0.1:8002, with the key required from loopback too and read
-        from the environment, not argv."""
+        """The tracked control serves the recipe's launch: the production binary and pack at the recipe's launch
+        args, which draft with the MTP head on Metal, on 127.0.0.1:8002, with the key required from loopback too and
+        read from the environment, not argv."""
         c = b.load(HERE / "configs" / "control.json")
         flags = [x for f, v in RECIPE["launch"]["args"].items() for x in ([f] if v is None else [f, v])]
         self.assertEqual(c["argv"], [os.path.expanduser(SETTINGS["bin"]), "--model", os.path.expanduser(SETTINGS["pack"]),
@@ -101,6 +101,18 @@ class Recipe(unittest.TestCase):
         manifest = (REPO / w["pack"]["manifest"]).read_bytes()
         self.assertTrue(manifest.decode().startswith("# {} at {}: ".format(*pack)))
         self.assertEqual(hashlib.sha256(manifest).hexdigest(), p["UPSTREAM_PACK_MANIFEST_SHA256"])
+        source = (REPO / w["source"]["manifest"]).read_text()
+        self.assertTrue(source.startswith("# {} at {}: ".format(p["LLM_SOURCE_REPO"], p["LLM_SOURCE_REVISION"])),
+                        "config/model-source.sha256 was not written again at the pinned revision")
+        self.assertEqual(Path(SETTINGS["pack"]).name, p["UPSTREAM_PACK_REPO"].split("/")[-1],
+                         "bench/settings.json serves a folder the pack pin does not name")
+
+    def test_the_served_pack_is_in_a_noise_series(self):
+        """A metric belongs to one series, and a series names the pack folders it holds: the folder bench runs
+        serve has to be one of them, or production's rows get no verdict."""
+        noise = json.loads((REPO / "bench" / "noise.json").read_text())
+        folders = {m for e in noise["series"] for m in e["key"]["model"]}
+        self.assertIn(Path(SETTINGS["pack"]).name, folders)
 
     def test_watched_revisions_are_the_pins(self):
         """deep-mountain/bench/watch.sh reports a new revision of each Hugging Face repo pinned outside the recipe's
@@ -111,11 +123,11 @@ class Recipe(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The production binary and pack (upstream's, kept where scripts/convert.sh wrote the original), the corpus's
+        """The production binary and pack (upstream's, in the folder fetch.sh writes), the corpus's
         source tree, the lock and probe's python (scripts/convert.sh's venv) are the paths lib.sh's scripts use."""
         v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "MODELS", "GPU_LOCK")
         self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
-        self.assertEqual(f"{v['MODELS']}/local/Qwen4-35B-A3B-8bit", os.path.expanduser(SETTINGS["pack"]))
+        self.assertEqual(f"{v['MODELS']}/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit", os.path.expanduser(SETTINGS["pack"]))
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
         self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())

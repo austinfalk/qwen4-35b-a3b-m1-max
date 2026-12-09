@@ -2,7 +2,7 @@
   "model": "qwen4",
   "port": 8002,
   "bin": "~/.mlx-serve/builds/26.12.2-stock/mlx-serve",
-  "pack": "~/.mlx-serve/models/local/Qwen4-35B-A3B-8bit",
+  "pack": "~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit",
   "src": "~/.mlx-serve/builds/qwen4-src",
   "reference": null,
   "python": {

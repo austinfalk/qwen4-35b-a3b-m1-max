@@ -24,9 +24,11 @@ LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd2
 # --- the model ----------------------------------------------------------------
 # Qwen's Qwen4-35B-A3B, the release itself: BF16, 113.7 GB in 54 files, the
 # 41 GB n-gram table included. config/model-source.sha256 lists every file at
-# this revision with its size and SHA-256.
+# this revision with its size and SHA-256. Moved here from 849378c8, which
+# predates Qwen's updated MTP weights: shards 31-33 carry the head the pack
+# serves, and e45bb952 and this revision hold the same bytes for all three.
 LLM_SOURCE_REPO=Qwen/Qwen4-35B-A3B
-LLM_SOURCE_REVISION=849378c8db0d4537b7c6731738147378729d8920
+LLM_SOURCE_REVISION=c93e56b88723044caa5fb44d752795e41f7a0cc8
 
 # --- the converter -----------------------------------------------------------
 # scripts/convert.sh makes its environment from these: MLX and mlx-lm's Qwen4
@@ -40,14 +42,13 @@ MLXLM_COMMIT=9e1accb772d078c8702a5173b0ba4dfc3d50d030
 TRANSFORMERS_VERSION=5.26.0
 # Upstream's 8-bit pack, converted the same way: the pack recipe.json serves
 # (config/model-pack.sha256 lists its files), and the one scripts/verify-pack.py
-# compares a local conversion with, tensor by tensor, by range requests. Our
-# conversion differed from it only in model-mtp.safetensors, and there only in
-# the header (tensor order, offsets, alignment, metadata): every tensor's bytes
-# are the same. The local copy now holds upstream's file. The manifest's own
-# SHA-256 is pinned too, so bench/test_recipe.py fails an edited manifest.
+# compares a local conversion with, tensor by tensor, by range requests. Its
+# commit 9b3ef1d4, "MTP head: Qwen 12/07 update (e45bb952)", is why
+# LLM_SOURCE_REVISION above names a revision carrying that head. The manifest's
+# own SHA-256 is pinned too, so bench/test_recipe.py fails an edited manifest.
 UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
-UPSTREAM_PACK_REVISION=c52b29abfbdc0d25185529f6d19aa3808c6ea69e
-UPSTREAM_PACK_MANIFEST_SHA256=a8f4ee268b418a757fda57b3cefede3dd12a98c246210193d09029141125534e
+UPSTREAM_PACK_REVISION=dd863408fa326a58cb2ee17611d85a2a25a81aac
+UPSTREAM_PACK_MANIFEST_SHA256=eba856341696c56cb531065a1d430b5c4f83b3ea1d68d760a5f82517cacc6920
 
 # --- the uncensoring adapter --------------------------------------------------
 # AtomicChat's rank-1 ablation of 122 residual writers, as a LoRA in GGUF, merged

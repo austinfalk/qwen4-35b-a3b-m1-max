@@ -6,12 +6,13 @@ Each number carries a label: **measured** on this Mac, **inferred** by
 arithmetic from measured inputs, or **guess**.
 
 The byte counts come from `python3 -I scripts/ceilings.py`, which reads only
-safetensors headers and `config.json`. Until our own pack exists, it reads
-upstream's 8-bit pack,
+safetensors headers and `config.json`. It reads the pack `recipe.json`
+serves, upstream's 8-bit
 [ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit)
-at `c52b29ab`. That pack was converted the way ours will be: mlx-lm's Qwen4
+at `dd863408`, whose safetensors are the sizes `c52b29ab` had, so the counts
+below do not move. That pack was converted the way `scripts/convert.sh` converts: mlx-lm's Qwen4
 support, 8-bit affine with groups of 64, the routers and the vision tower in
-BF16, and the MTP head at 8 bits. Rerun the script on our pack once it exists.
+BF16, and the MTP head at 8 bits.
 
 ## Summary
 
@@ -34,7 +35,7 @@ BF16, and the MTP head at 8 bits. Rerun the script on our pack once it exists.
 | Metal working set | 55.66 GB (MLX's `max_recommended_working_set_size`) | measured, the same run |
 | FP16 peak | 10.6 TFLOPS: 32 GPU cores, 128 lanes each, 2 FLOP a cycle, 1.296 GHz | spec, not yet measured |
 | Memory | 64 GiB unified | measured |
-| The model | 40 layers, 30 Gated DeltaNet and 10 Qwen Sparse Attention; 256 experts, 8 routed and 1 shared a token; a residual 4 streams wide; a 10M-row n-gram table read at layer 2; one MTP layer; 248,320-token vocabulary | `config.json` of the release at `849378c8` |
+| The model | 40 layers, 30 Gated DeltaNet and 10 Qwen Sparse Attention; 256 experts, 8 routed and 1 shared a token; a residual 4 streams wide; a 10M-row n-gram table read at layer 2; one MTP layer; 248,320-token vocabulary | `config.json` of the release at `c93e56b8` |
 | The 8-bit pack | 60.82 GB: routed experts 34.23, n-gram table 21.76, Gated DeltaNet 1.08, MTP head 0.91, vision tower 0.89, LM head 0.54, token embedding 0.54, hyper-connections 0.37, attention 0.30, shared expert 0.13, routers 0.04 | counted from upstream's pack headers |
 
 ## Decode, one stream

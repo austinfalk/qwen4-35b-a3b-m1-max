@@ -61,12 +61,16 @@ over nine panels of config `q8`, ledger rows 28, 30 and 32 in window oq1
 (2026-12-08, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in
 nq8b (2026-12-08 and 09; nq8b began 50 s after nq8a ended). `q8` is a
 config in the results home, not tracked here: the 8-bit pack at dd863408
-on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and the
-prefix cache at its auto size. No row is flagged, and no GPU fault came
+on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8 --warmup-full`, vision on and, in
+those rows, the prefix cache at its auto size. Those configs `set` flags
+on top of production, so under this recipe they inherit
+`--prefix-cache-mem 8GB` and no longer reproduce the arm these rows
+measured: reproducing it now takes a config that drops the flag. No row is flagged, and no GPU fault came
 during any of the three windows. The series holds for that pack's folder
 (`Qwen4-35B-A3B-MLX-Serve-8bit`), release 26.12.2, build `26.12.2-stock`,
 panel `qwen4-1` at its efforts, and a harness that descends from
-deep-mountain's 0015267, at any launch args. It replaced window w1b's
+deep-mountain's 0015267. It does not name the launch args, which the
+caveats below take up. It replaced window w1b's
 series (26.12.1, the older pack folder, a download beside its runs), which
 judged nothing. The runs an arm that resolve 3% (`bench.py plan 3%`):
 
@@ -105,11 +109,14 @@ range is about 0.7 to 1.9 times the figure. Notes:
 - Same-setup A/As under these figures: nq8a against nq8b reads `NEUTRAL`;
   oq1 against nq8a, nq8b or both reads `CONFIRM` on a `think_tot` loss of
   6.2% (ratio 0.957-0.958, bar 4.2-4.9%), the earliest window reasoning faster.
-- Only this pack folder is in the series. Rows of the recipe's pack
-  folder (`Qwen4-35B-A3B-8bit`, served by `bench/configs/control.json`
-  until the recipe moves), the uncensored pack and the oQ6e pack get no
-  verdict. A metric belongs to one series, so judging another pack means
-  adding its folder to this key, which lends it these figures unmeasured.
+- Only this pack folder is in the series, and `bench/configs/control.json`
+  now serves it, so production's rows are judged. Rows of the repo's own
+  conversion (`Qwen4-35B-A3B-8bit`), the uncensored pack, the oQ6e pack and
+  the Spellbreaker pack get no verdict. A metric belongs to one series, so
+  judging another pack means adding its folder to this key, which lends it
+  these figures unmeasured. The key also leaves out the launch args, which
+  the recipe now sets, so rows at the 8 GB prefix cache read a noise
+  measured at the cache's auto size.
 
 At the runs an arm the table gives, a real 3% change passes about half
 the time; twice the runs make it about 80%.
