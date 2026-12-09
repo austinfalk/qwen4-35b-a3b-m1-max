@@ -57,44 +57,59 @@ before the band existed; that reading is pending the full-text band.
 ## The noise
 
 `bench/noise.json`, and the table below, are this repo's: `bench.py noise`
-over six panels of config `q8`, ledger rows 34-36 in window nq8a and 37-39
-in nq8b (2026-12-08 and 09). `q8` is the 8-bit pack at dd863408 on stock
-26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and the prefix
-cache at its auto size. No row is flagged, and no GPU fault came during
-either window. The series holds for that pack's folder
-(`Qwen4-35B-A3B-MLX-Serve-8bit`), build `26.12.2-stock`, panel `qwen4-1`
-at its efforts, and a harness that descends from deep-mountain's 0015267.
-It replaced window w1b's series (26.12.1, the older pack folder, a download
-beside its runs), which judged nothing. The runs an arm that resolve 3%
-(`bench.py plan 3%`):
+over nine panels of config `q8`, ledger rows 28, 30 and 32 in window oq1
+(2026-12-08, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in
+nq8b (2026-12-08 and 09; nq8b began 50 s after nq8a ended). `q8` is a
+config in the results home, not tracked here: the 8-bit pack at dd863408
+on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and the
+prefix cache at its auto size. No row is flagged, and no GPU fault came
+during any of the three windows. The series holds for that pack's folder
+(`Qwen4-35B-A3B-MLX-Serve-8bit`), release 26.12.2, build `26.12.2-stock`,
+panel `qwen4-1` at its efforts, and a harness that descends from
+deep-mountain's 0015267, at any launch args. It replaced window w1b's
+series (26.12.1, the older pack folder, a download beside its runs), which
+judged nothing. The runs an arm that resolve 3% (`bench.py plan 3%`):
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
-| `greedy_med`, `t1_med` | 1.0%, 1.6% | 2, 3 |
-| `t1_tot` | 1.3% | 2 |
-| `edit_chars_med` | 1.3% | 2 |
-| `thinkdef_med`, `thinkdef_tot` | 1.0%, 1.4% | 2 |
-| `think_med`, `think_tot` | 2.3%, 2.1% | 5, 4 |
-| `c2_aggregate`, `c4_aggregate` | 0.4%, 0.2% | 2 |
-| `p3k_med`, `p10k_med`, `p30k_med` | 2.9%, 0.7%, 1.3% | 8, 2, 2 |
-| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 3.3%, 4.7%, 6.7% | 10, 20, 40 |
-| `depth_0`, `depth_1` | 6.0%, 9.3% | 32, 77 |
-| `drafted_per_round`, `copy_per_round` | 9.3%, 1.2% | 77, 2 |
-| `startup_s` | 5.8% | not a keep metric |
+| `greedy_med`, `t1_med` | 1.0%, 1.8% | 2, 3 |
+| `t1_tot` | 1.1% | 2 |
+| `edit_chars_med` | 1.2% | 2 |
+| `thinkdef_med`, `thinkdef_tot` | 1.5%, 1.6% | 2, 3 |
+| `think_med`, `think_tot` | 3.8%, 3.0% | 13, 8 |
+| `c2_aggregate`, `c4_aggregate` | 0.4%, 0.3% | 2 |
+| `p3k_med`, `p10k_med`, `p30k_med` | 2.3%, 1.4%, 1.5% | 5, 2, 2 |
+| `follow_p3k_s`, `follow_p10k_s`, `follow_p30k_s` | 2.8%, 4.2%, 6.9% | 7, 16, 43 |
+| `depth_0`, `depth_1` | 5.7%, 7.5% | 29, 50 |
+| `drafted_per_round`, `copy_per_round` | 7.8%, 1.6% | 55, 3 |
+| `startup_s` | 8.9% | not a keep metric |
 
-Six panels give each figure one standard error of about 32%; its 95% range
-is about 0.6 to 2.4 times the figure. Notes:
+Nine panels give each figure one standard error of about 25%; its 95%
+range is about 0.7 to 1.9 times the figure. Notes:
 
 - The follow-up times are recorded to two decimals on values of 0.15-0.21
-  s, so one step is 5-7% of them: their noise is mostly that rounding.
-- `p3k_med`'s 2.9% rests on one run, row 38 (676.7 tok/s against
-  715.6-732.7).
-- `drafted_per_round` (1.23-1.56) and the depth decodes swing with MTP's
-  draft width, which mlx-serve picks from round times it measures as it
-  runs, so they resolve only large changes. Judge a drafting change on
+  s, so one step is 5-7% of them. Rounding alone can explain
+  `follow_p3k_s`, which takes two values; `follow_p10k_s` and
+  `follow_p30k_s` spread over three and four steps, so most of their
+  noise is real.
+- Three figures lean on one run: `drafted_per_round` on row 34 (1.564
+  against 1.233-1.363; 3.9% without it), `depth_0` on row 39 (44.5 tok/s;
+  4.0% without it) and `p3k_med` on row 38 (676.7 tok/s; 1.0% without
+  it).
+- MTP turned itself off for part of a request in six of the nine runs
+  (`server.spec.turned_off`, for low acceptance or by its adaptive rule).
+  Inferred, not isolated by a run: that and the draft width mlx-serve picks
+  from round times it measures move `drafted_per_round` and the depth
+  decodes, so they resolve only large changes. Judge a drafting change on
   `thinkdef_med` and the gates.
-- Window nq8a against nq8b (rows 34-36 against 37-39) reads `CONFIRM` on a
-  `follow_p30k_s` loss of 11.1%, over its 10.9% bar: two 0.01 s steps.
+- Same-setup A/As under these figures: nq8a against nq8b reads `NEUTRAL`;
+  oq1 against nq8a, nq8b or both reads `CONFIRM` on a `think_tot` loss of
+  6.2% (ratio 0.957, bar 4.2%), the earliest window reasoning faster.
+- Only this pack folder is in the series. Rows of the recipe's pack
+  folder (`Qwen4-35B-A3B-8bit`, served by `bench/configs/control.json`
+  until the recipe moves), the uncensored pack and the oQ6e pack get no
+  verdict. A metric belongs to one series, so judging another pack means
+  adding its folder to this key, which lends it these figures unmeasured.
 
 At the runs an arm the table gives, a real 3% change passes about half
 the time; twice the runs make it about 80%.

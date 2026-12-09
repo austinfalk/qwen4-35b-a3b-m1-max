@@ -19,7 +19,7 @@ import bench as b  # noqa: E402
 b.use(REPO)
 RECIPE = json.loads((REPO / "recipe.json").read_text())
 SETTINGS = json.loads((REPO / RECIPE["bench"]["settings"]).read_text())
-# The 21 metrics whose noise window w1b measured (bench/noise.json): the noise may gain metrics, never lose one.
+# The 21 metrics bench/noise.json has measured since window w1b: the noise may gain metrics, never lose one.
 MEASURED_NOISE = {"greedy_med", "t1_med", "t1_tot", "edit_chars_med", "think_med", "think_tot", "thinkdef_med",
                   "thinkdef_tot", "c2_aggregate", "c4_aggregate", "p3k_med", "p10k_med", "p30k_med", "follow_p3k_s",
                   "follow_p10k_s", "follow_p30k_s", "startup_s", "depth_0", "depth_1", "drafted_per_round",
@@ -56,7 +56,7 @@ class Recipe(unittest.TestCase):
 
     @needs_harness
     def test_the_noise_holds_known_metrics_and_drops_none(self):
-        """Every noise metric is one the harness knows, and none of the 21 measured in w1b is gone. The noise need
+        """Every noise metric is one the harness knows, and none of the 21 measured since w1b is gone. The noise need
         not hold every metric: compare judges a metric with no noise against the loss bar, and a mechanism metric
         not at all, so a harness may bring a metric before a window here measures its noise."""
         self.assertLessEqual(set(b.NOISE), {m for m, _ in b.METRICS})

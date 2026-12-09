@@ -60,8 +60,10 @@ Every tensor's name, dtype, shape and bytes are the same.
 running it would replace upstream's pack with a local conversion.
 
 On a fresh machine, fetch upstream's pack at the pin and move it into that
-folder, about 61 GB. Keep the folder's name: the bench's noise key names the
-pack by it.
+folder, about 61 GB. The bench's noise key names a pack by its folder: today
+it names `Qwen4-35B-A3B-MLX-Serve-8bit` (dd863408, measured in that folder
+under `models/ddalcu/`), so rows of the folder below get no verdict until
+the recipe moves to that pack.
 
 ```sh
 sh scripts/fetch.sh ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit \
