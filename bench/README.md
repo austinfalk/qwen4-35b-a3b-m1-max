@@ -75,13 +75,9 @@ backup CPU. The series holds for that pack's folder
 panel `qwen4-1` at its efforts, and a harness that descends from
 deep-mountain's 0015267. It names no launch or environment, though a
 key may name both from deep-mountain 815e8a8 on. Leaving them out is a
-choice. From deep-mountain 98d760b the key names the workloads, `all`: a
-run of fewer workloads times each one at another point of its run, so the
-13 subset rows the key held before (`m-*`, `t-*`, `q8pf`) fall out, and
-the nine rows above are all full panels. On 2026-12-09 the key matches 15
-non-void ledger rows, which served two launches, both with no environment
-set. A key naming the plain launch, `--ctx-size 262144 --kv-quant 8`, would
-keep the 14 rows at it.
+choice. On 2026-12-09 the key matches 28 non-void ledger rows, which
+served five launches, all with no environment set. A key naming the plain
+launch, `--ctx-size 262144 --kv-quant 8`, would keep the 20 rows at it.
 A re-measure waits until production's launch is settled. The caveats
 below take up what leaving the launch out costs. The series replaced
 window w1b's series (26.12.1, the older pack folder, a download beside its
