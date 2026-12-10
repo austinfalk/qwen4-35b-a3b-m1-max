@@ -28,10 +28,6 @@ fi
 : "${LLM_USER:=${SUDO_USER:-$(id -un)}}"
 
 LLM_HOME=$(dscl . -read "/Users/$LLM_USER" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p')
-LLM_UID=$(id -u "$LLM_USER" 2>/dev/null)
-# The server's API key, made by the sibling inkling-2-mini-m1-max repo's
-# 3-services.sh. One Mac serves one model at a time, under one key.
-KEY_FILE=$LLM_HOME/.config/llm-server/api-key
 # A Hugging Face read token, optional: it lifts the anonymous rate limit.
 HF_TOKEN_FILE=$LLM_HOME/.cache/huggingface/token
 # shellcheck source=scripts/pins.sh
@@ -66,43 +62,17 @@ check_user() {
 	[ -n "$LLM_HOME" ] && [ -d "$LLM_HOME" ] || die "no home directory found for user '$LLM_USER'"
 }
 
-key() { head -1 "$KEY_FILE" 2>/dev/null; }
-
 # curl_hdr HEADER CURL-ARGS...
-# The header, which usually carries the key or the token, reaches curl on
-# stdin rather than its command line: any local account can read command lines
-# with ps.
+# The header, which carries the Hugging Face token, reaches curl on stdin
+# rather than its command line: any local account can read command lines with
+# ps.
 curl_hdr() {
 	_h=$1; shift
 	printf 'header = "%s"\n' "$_h" | curl -K - "$@"
 }
 
-# --- launchd ------------------------------------------------------------------
-# `launchctl bootout` returns before the job is gone. An immediate `bootstrap`
-# of the same label then fails with the unhelpful
-# "Bootstrap failed: 5: Input/output error". So wait, then retry.
-job_loaded() { launchctl print "$1" >/dev/null 2>&1; }
-
-stop_job() {  # domain/label
-	launchctl bootout "$1" 2>/dev/null
-	_n=0
-	while job_loaded "$1" && [ $_n -lt 40 ]; do sleep 0.5; _n=$((_n + 1)); done
-}
-
-start_job() {  # domain label plist
-	stop_job "$1/$2"
-	_n=0
-	while [ $_n -lt 5 ]; do
-		launchctl bootstrap "$1" "$3" 2>/dev/null && return 0
-		_n=$((_n + 1)); sleep 2
-	done
-	launchctl bootstrap "$1" "$3"   # once more, unmuted, to show the error
-	return 1
-}
-
 # gpu_lock: take ~/.mlx-serve/window.lock, held by one GPU job a machine (a
 # bench window, or anything that starts mlx-serve), until the script exits.
-# check-rules.sh fails a script that starts mlx-serve without it.
 GPU_LOCK=$LLM_HOME/.mlx-serve/window.lock
 gpu_lock() {
 	mkdir -p "$LLM_HOME/.mlx-serve"

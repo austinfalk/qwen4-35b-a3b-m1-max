@@ -10,10 +10,8 @@
 #     so the key never shows on a command line
 #   - no echo or printf prints the key, and the Hugging Face token is read
 #     only into a curl_hdr header
-#   - under scripts/, only lib.sh calls `launchctl bootout` or `bootstrap`:
-#     the others use start_job and stop_job, which wait for the job to go
-#   - a script that starts or restarts mlx-serve takes gpu_lock first, so it
-#     cannot boot production under a bench window
+#   - no script calls `launchctl bootout` or `bootstrap`: the server's
+#     LaunchAgent is deep-mountain/serve's
 # With BASE, the harness PR scope: a branch that moves the deep-mountain
 # pointer (the harness) does not also change what the harness measures, so a
 # verdict that moves between two rows has one cause. The branch is read from
@@ -58,20 +56,15 @@ code -e 'Authorization' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
 # shellcheck disable=SC2016 # the pattern names shell variables, unexpanded
 code -E -e '(^|[^A-Za-z0-9_])(echo|printf)[^|]*(\$KEY([^A-Za-z0-9_]|$)|\$\{KEY\}|\$\(key\)|\$\(head -1 "?\$\{?KEY_FILE)' -- '*.sh' \
 	| while IFS= read -r l; do fail "$l: prints the API key"; done
-# Only lib.sh's key() reads the key file; a redirect into it writes, not reads.
-code -E -e '(^|[^A-Za-z0-9_])(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?KEY_FILE' -- '*.sh' ':!scripts/lib.sh' \
-	| while IFS= read -r l; do fail "$l: reads the API key: use key() or curl_hdr from lib.sh"; done
+# No script here reads the key file; a redirect into it writes, not reads.
+code -E -e '(^|[^A-Za-z0-9_])(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?KEY_FILE' -- '*.sh' \
+	| while IFS= read -r l; do fail "$l: reads the API key: deep-mountain/serve's key() and curl_hdr read it"; done
 # The Hugging Face token is read only into a curl_hdr header.
 code -E -e '(cat|head|tail|less|more)[[:space:]]([^|>]*[[:space:]])?"?\$\{?HF_TOKEN_FILE' -- '*.sh' | grep -v 'curl_hdr "Authorization' \
 	| while IFS= read -r l; do fail "$l: reads the Hugging Face token outside a curl_hdr header"; done
 
-code -E -e '(^|[;&|({!]|\$\(|(then|do|else|if|until|while)[[:space:]])[[:space:]]*(/bin/)?launchctl[[:space:]]+(bootout|bootstrap)' -- 'scripts/*.sh' ':!scripts/lib.sh' \
-	| while IFS= read -r l; do fail "$l: use start_job or stop_job from lib.sh"; done
-
-for f in $(code -l -e 'MLX_SERVE_LABEL' -- 'scripts/*.sh' ':!scripts/lib.sh'); do
-	code -E -e 'start_job|launchctl +(kickstart|bootstrap)' -- "$f" | grep -q . || continue
-	code -E -e 'gpu_lock|mkdir[^#]*(window\.lock|LOCK)' -- "$f" | grep -q . || fail "$f: starts mlx-serve without gpu_lock"
-done
+code -E -e '(^|[;&|({!]|\$\(|(then|do|else|if|until|while)[[:space:]])[[:space:]]*(/bin/)?launchctl[[:space:]]+(bootout|bootstrap)' -- 'scripts/*.sh' \
+	| while IFS= read -r l; do fail "$l: the server's LaunchAgent is deep-mountain/serve's: run its install.sh"; done
 
 # measured BASE POINTER: what the commits since BASE change of what the harness
 # measures, with POINTER HEAD's gitlink, as a comma-separated list; on a file it
@@ -174,4 +167,4 @@ if [ -s "$out" ]; then
 	cat "$out"
 	exit 1
 fi
-printf 'ok   rules: key handling, launchd helpers, GPU lock%s\n' "$scope"
+printf 'ok   rules: key handling, launchd%s\n' "$scope"
