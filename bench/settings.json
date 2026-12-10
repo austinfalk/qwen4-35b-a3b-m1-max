@@ -4,9 +4,10 @@
   "bin": "~/.mlx-serve/builds/26.12.2-stock/mlx-serve",
   "pack": "~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit",
   "src": "~/.mlx-serve/builds/qwen4-src",
-  "reference": null,
+  "reference": "~/.mlx-serve/reference/Qwen--Qwen4-35B-A3B@c93e56b8",
+  "reference_stream": true,
   "python": {
-    "mlxlm": null,
+    "mlxlm": "~/.mlx-serve/builds/venv-qwen4-convert/bin/python",
     "tokenizer": "~/.mlx-serve/builds/venv-qwen4-bench/bin/python",
     "mlx": "~/.mlx-serve/builds/venv-qwen4-convert/bin/python"
   },
