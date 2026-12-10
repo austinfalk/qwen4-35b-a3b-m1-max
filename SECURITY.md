@@ -21,4 +21,4 @@ Report these to their own projects:
 
 - mlx-serve: [ddalcu/mlx-serve](https://github.com/ddalcu/mlx-serve).
 - The model's behavior or output: report it to whoever published the model
-  or the adapter.
+  or the edit.

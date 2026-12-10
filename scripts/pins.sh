@@ -1,9 +1,8 @@
 # shellcheck shell=sh disable=SC2034
 #
-# Everything this setup downloads, pinned (the comparison candidate only on
-# request). lib.sh sources this file after it sets LLM_HOME. To move a pin,
-# change it here, regenerate its manifest with scripts/hf-manifest.py, and run
-# scripts/fetch.sh.
+# Everything this setup downloads, pinned. lib.sh sources this file after it
+# sets LLM_HOME. To move a pin, change it here, regenerate its manifest with
+# scripts/hf-manifest.py, and run scripts/fetch.sh.
 
 # --- mlx-serve ----------------------------------------------------------------
 # Upstream's source at this tag, built the way upstream's release workflow
