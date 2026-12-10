@@ -9,8 +9,11 @@ variant of it. An engine, patch, pack or setting changes only when an A/B
 measurement shows it gets closer to the goal.
 
 This repository is a sibling of `inkling-2-mini-m1-max`, which serves Inkling
-2 Mini on the same kind of Mac and sets up the machine itself (Tailscale, the
-API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
+2 Mini on the same kind of Mac and installs the server and its API key.
+deep-mountain's `serve/` sets up the machine itself (Tailscale, hardening),
+run from the sibling's checkout, whose `config.env` holds the Mac's
+settings (`deep-mountain/serve/README.md`). This one holds only what is
+specific to Qwen4-35B-A3B.
 
 **Status:** the study is starting. The 8-bit pack is upstream's published
 one (`config/model-pack.sha256`). `recipe.json` names the launch that
@@ -130,7 +133,7 @@ This repo gives the harness what is specific to the model: `recipe.json`
 records), `bench/settings.json`, `bench/noise.json` and the configs in
 `bench/configs/`. Run it from this repo's top level, as
 `deep-mountain/bench/README.md` says. Results go to the results home,
-`~/.deep-mountain/bench/qwen4` (`~/.mlx-serve/bench/qwen4` links to it once `sh deep-mountain/bench/migrate-home.sh` has run), outside every checkout:
+`~/.deep-mountain/bench/qwen4`, outside every checkout:
 
     python3 deep-mountain/bench/bench.py where
     python3 deep-mountain/bench/bench.py check bench/configs/control.json

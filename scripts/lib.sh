@@ -115,15 +115,12 @@ gpu_lock() {
 			else
 				holder="deep-mountain/bench/refusal-judge.py pid $_pid, which no longer runs"
 			fi
-		elif [ -f "$GPU_LOCK/window" ] || [ -f "$GPU_LOCK/migrate-home" ]; then
-			_m=$GPU_LOCK/window
-			_what="deep-mountain/bench/window.sh"
-			[ -f "$_m" ] || { _m=$GPU_LOCK/migrate-home; _what="deep-mountain/bench/migrate-home.sh"; }
-			_pid=$(sed -n 1p "$_m")
+		elif [ -f "$GPU_LOCK/window" ]; then
+			_pid=$(sed -n 1p "$GPU_LOCK/window")
 			if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-				holder="$_what pid $_pid in $(sed -n 2p "$_m"): wait for it to end"
+				holder="deep-mountain/bench/window.sh pid $_pid in $(sed -n 2p "$GPU_LOCK/window"): wait for it to end"
 			else
-				holder="$_what pid $_pid, which no longer runs"
+				holder="deep-mountain/bench/window.sh pid $_pid, which no longer runs"
 			fi
 		elif [ -f "$GPU_LOCK/bench.py" ]; then
 			_pid=$(sed -n 2p "$GPU_LOCK/bench.py")
