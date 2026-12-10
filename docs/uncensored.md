@@ -478,6 +478,15 @@ pins are gone and their downloaded files are not used.
 
 How far the original's 8-bit pack is from the BF16 release prices the
 conversion itself, apart from any edit. BF16 does not fit this Mac (74.9 GB
-to load), so that reference would run mlx-lm one layer at a time over the
-same texts. It is a later, optional step: mlx-lm's Qwen4 port is still the
-open pull requests #2140 and #2141, at the commit `scripts/pins.sh` names.
+to load), so `kldref` runs mlx-lm one layer at a time over the same texts
+(settings `reference_stream`), with mlx-lm's Qwen4 port, still the open pull
+requests #2140 and #2141, at the commit `scripts/pins.sh` names. The
+reference is a folder of links to the release's weights and configs, with
+its `tokenizer-compat/` tokenizer at the top, as the packs have it.
+`scripts/stream-check.py` checks on the GPU that the streamed run writes
+what the whole model writes, on the release cut to 8 layers: the same bytes
+over 6,630 positions, at a peak of 10.6 GiB streamed against 24.7 GiB whole.
+`kldref` refuses to stream on another port source than the one both checks
+passed on, and runs the CPU check first. `bench.py kldcompare release NAME`
+then scores a pack against the release: KLD, top-1 agreement and
+perplexity.
