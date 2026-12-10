@@ -49,20 +49,3 @@ TRANSFORMERS_VERSION=5.26.0
 UPSTREAM_PACK_REPO=ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
 UPSTREAM_PACK_REVISION=dd863408fa326a58cb2ee17611d85a2a25a81aac
 UPSTREAM_PACK_MANIFEST_SHA256=eba856341696c56cb531065a1d430b5c4f83b3ea1d68d760a5f82517cacc6920
-
-# --- the uncensoring adapter --------------------------------------------------
-# AtomicChat's rank-1 ablation of 122 residual writers, as a LoRA in GGUF, merged
-# into our own conversion at the scale its card gives (docs/uncensored.md). The
-# repo was still being updated when pinned: a new revision is a new candidate.
-ADAPTER_AC_REPO=AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF
-ADAPTER_AC_REVISION=17a6bb311dedc369e2bf6e5b22f95f1fdca00447
-ADAPTER_AC_FILE=Qwen4-35B-A3B-Uncensored-LoRA.gguf
-ADAPTER_AC_SCALE=1.8
-
-# --- a second uncensored candidate, for comparison --------------------------
-# OBLITERATUS's edit of the release as full BF16 weights. Only the weights, their
-# index, the configs and the tokenizer files are fetched (config/model-obliterated.sha256):
-# not its GGUF files, and none of its Python, which is never run. Its checkpoint
-# carries no MTP head (the release's 31 mtp.* tensors are absent).
-CANDIDATE_OB_REPO=OBLITERATUS/Qwen4-35B-A3B-OBLITERATED
-CANDIDATE_OB_REVISION=f0e908ccd78b6138c1282bf95c45c3750c72a148

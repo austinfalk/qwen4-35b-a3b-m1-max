@@ -4,8 +4,6 @@
     verify-pack.py upstream PACK [--sample-gb N]   against upstream's pack on the Hub (scripts/pins.sh):
                                                    every tensor's name, dtype and shape, the small files,
                                                    and the bytes of a sample of tensors, by range requests
-    verify-pack.py original PACK ORIGINAL          an edited pack against the original pack: the same
-                                                   tensors, every edited weight differs, and nothing else
 
 Standard library only. Reads only safetensors headers and the bytes it compares.
 A Hugging Face token in ~/.cache/huggingface/token is sent as a header when present, to the Hub only (never on to
@@ -26,15 +24,8 @@ import urllib.request
 from pathlib import Path
 
 TOKEN = Path("~/.cache/huggingface/token").expanduser()
-# What scripts/merge-uncensoring.py edits, as the pack names it: the residual writers and the token embedding.
-EDITED = (r"^model\.(embed_tokens|layers\.\d+\.(self_attn\.o_proj|linear_attn\.out_proj|mlp\.shared_expert\.down_proj"
-          r"|mlp\.switch_mlp\.down_proj|ple\.value_proj))\.(weight|scales|biases)$")
 SMALL = ("config.json", "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt", "chat_template.jinja",
          "generation_config.json", "preprocessor_config.json", "video_preprocessor_config.json")
-
-
-# Sites the merge edits: every one of these weights must differ from the original's.
-SITES = 122
 
 
 def pins():
@@ -193,43 +184,14 @@ def upstream(args):
     return bad
 
 
-def original(args):
-    ours, orig = Local(args.pack), Local(args.original)
-    a, b = tensors(ours), tensors(orig)
-    bad = compare_layout(a, b, "the original's")
-    differ = [k for k in sorted(a) if k in b and hashlib.sha256(ours.tensor(*a[k])).digest()
-              != hashlib.sha256(orig.tensor(*b[k])).digest()]
-    layers = sorted({int(m[1]) for k in differ if (m := re.match(r"model\.layers\.(\d+)\.", k))})
-    kinds = sorted({re.sub(r"model\.layers\.\d+\.", "", k).rsplit(".", 1)[0] for k in differ})
-    print(f"bytes: {len(differ)} of {len(a)} tensors differ, in layers {layers}")
-    for k in kinds:
-        print(f"  {k}")
-    stray = [k for k in differ if not re.search(EDITED, k)]
-    if stray:
-        print(f"  outside the residual writers: {stray[:5]}")
-    sites = [k for k in sorted(a) if re.search(EDITED, k) and k.endswith(".weight")]
-    same = [k for k in sites if k not in differ]
-    if len(sites) != SITES:
-        print(f"  the pack has {len(sites)} residual-writer weights, not the {SITES} the merge edits")
-    if same:
-        print(f"  {len(same)} edited weights are the original's, such as {same[:3]}")
-    bad += len(stray) + len(same) + (len(sites) != SITES)
-    print(f"PASS: the merge changed all {SITES} weights it edits and nothing else" if not bad
-          else f"FAIL: {bad} differences")
-    return bad
-
-
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("upstream")
     p.add_argument("pack")
     p.add_argument("--sample-gb", type=float, default=2.0, help="GB to read beyond what is always read (7.1 GB)")
-    p = sub.add_parser("original")
-    p.add_argument("pack")
-    p.add_argument("original")
     args = ap.parse_args()
-    sys.exit(1 if {"upstream": upstream, "original": original}[args.cmd](args) else 0)
+    sys.exit(1 if {"upstream": upstream}[args.cmd](args) else 0)
 
 
 if __name__ == "__main__":
