@@ -1,7 +1,7 @@
 # qwen4-35b-a3b-m1-max
 
-Qwen4-35B-A3B's recipe for a private, fast LLM server on an M1 Max with
-64 GB: the engine pin, the pack, the launch flags, and the noise and
+Qwen4-35B-A3B's recipe for a private, fast local LLM server on an M1 Max
+with 64 GB: the engine pin, the pack, the launch flags, and the noise and
 evidence behind them.
 
 ## The setup
@@ -11,18 +11,18 @@ The three repos below build toward one
 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) and Inkling 2
 Mini. Each request's `model` field picks the model, and one model is
 resident at a time. pi is the primary client. It reaches the server's
-OpenAI-compatible API over Tailscale.
+OpenAI-compatible API over Tailscale with an API key.
 
 | Repo | Role |
 |---|---|
-| [deep-mountain](https://github.com/austinfalk/deep-mountain) | What the recipes share: the recipe schema, the bench harness, the repo checks, and `serve/`, the machine setup. This repo holds it as a submodule at `deep-mountain/` |
+| [deep-mountain](https://github.com/austinfalk/deep-mountain) | The shared tooling: the recipe schema, the bench harness, the repo checks, and `serve/`, the machine setup |
 | [inkling-2-mini-m1-max](https://github.com/austinfalk/inkling-2-mini-m1-max) | Inkling 2 Mini's recipe |
 | qwen4-35b-a3b-m1-max, this repo | Qwen4-35B-A3B's recipe |
 
 ## The goal
 
 The goal is the fastest setup that qualifies. A setup qualifies when it
-meets four bars:
+meets all four bars:
 
 - **Speed.** Measured decode comes as close as it can to the
   memory-bandwidth ceiling, with the model's built-in MTP head drafting for
@@ -36,10 +36,13 @@ meets four bars:
 - **Gates.** The long sessions and the needle tests pass at the launch's
   262,144-token context, with the 8 GB prefix cache in RAM, and vision
   works. The bench has no vision gate yet.
-- **Stability.** The runs that qualify the setup have no GPU fault or crash.
+- **Stability.** A soak under client-shaped load ends with no failed request,
+  GPU fault or crash. The bench has no soak step yet.
 
-Every decision rests on a measurement. The bench judges each side of an
-A/B against that side's own measured noise.
+Every decision rests on measurement. The rule is that each arm is judged
+against noise measured on its own setup (its pack, build, launch and
+environment) from 5 clean runs over 2 windows, never against another
+setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 
 ## The recipe
 
