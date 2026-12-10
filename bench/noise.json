@@ -19,7 +19,8 @@
           "conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low thinkdef=default"
         ],
         "harness": [
-          "0015267399a7"
+          "0015267399a7",
+          "815e8a8393c4"
         ]
       },
       "noise": {
