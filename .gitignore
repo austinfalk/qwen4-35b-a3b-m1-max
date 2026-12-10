@@ -14,7 +14,3 @@ id_*
 
 .DS_Store
 __pycache__/
-
-# Results from before the results home: a leftover bench/out folder, or the
-# link deep-mountain/bench/migrate-out.sh leaves in its place
-bench/out
