@@ -169,9 +169,6 @@
     "40fcea9577d22b26d1302be8b911736d1937e8efcc7e9833094f6ed396098a8c"
   ],
   "watch": {
-    "match": "qwen4|mtp|m1|sampl|fix",
-    "hf": {
-      "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF": "17a6bb311dedc369e2bf6e5b22f95f1fdca00447"
-    }
+    "match": "qwen4|mtp|m1|sampl|fix"
   }
 }

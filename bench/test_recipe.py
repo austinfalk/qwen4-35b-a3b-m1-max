@@ -115,11 +115,9 @@ class Recipe(unittest.TestCase):
         self.assertIn(Path(SETTINGS["pack"]).name, folders)
 
     def test_watched_revisions_are_the_pins(self):
-        """deep-mountain/bench/watch.sh reports a new revision of each Hugging Face repo pinned outside the recipe's
-        weights, which it reads there (the release and upstream's pack): AtomicChat's adapter, which the uncensored
-        pack is built from."""
-        p = sh_vars("scripts/pins.sh", "ADAPTER_AC_REPO", "ADAPTER_AC_REVISION")
-        self.assertEqual(SETTINGS["watch"]["hf"], {p["ADAPTER_AC_REPO"]: p["ADAPTER_AC_REVISION"]})
+        """deep-mountain/bench/watch.sh reads the Hugging Face repos to watch from the recipe's weights (the release
+        and upstream's pack), and this repo pins no other, so the settings add none."""
+        self.assertNotIn("hf", SETTINGS["watch"])
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):

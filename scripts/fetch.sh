@@ -1,8 +1,8 @@
 #!/bin/sh
 # Download pinned Hugging Face repos and check every file against its manifest.
 #
-#     sh scripts/fetch.sh                        the release and AtomicChat's adapter
-#     sh scripts/fetch.sh REPO REVISION MANIFEST one repo, such as the comparison candidate
+#     sh scripts/fetch.sh                        the release
+#     sh scripts/fetch.sh REPO REVISION MANIFEST any one repo
 #
 # A repo lands in ~/.mlx-serve/models/REPO. A manifest (config/*.sha256, from
 # scripts/hf-manifest.py) lists each file's SHA-256, size and path at the
@@ -105,7 +105,6 @@ tmutil addexclusion "$LLM_HOME/.mlx-serve" 2>/dev/null || true
 if [ $# -eq 3 ]; then
 	fetch_repo "$1" "$2" "$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 elif [ $# -eq 0 ]; then
-	fetch_repo "$ADAPTER_AC_REPO" "$ADAPTER_AC_REVISION" "$LLM_REPO/config/adapter-atomicchat.sha256"
 	fetch_repo "$LLM_SOURCE_REPO" "$LLM_SOURCE_REVISION" "$LLM_REPO/config/model-source.sha256"
 else
 	die "usage: sh scripts/fetch.sh [REPO REVISION MANIFEST]"
