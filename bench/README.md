@@ -62,16 +62,15 @@ over nine panels of config `q8`, ledger rows 28, 30 and 32 in window oq1
 nq8b (2026-12-08 and 09; nq8b began 50 s after nq8a ended). `q8` is a
 config in the results home, not tracked here: the 8-bit pack at dd863408
 on stock 26.12.2 with `--ctx-size 262144 --kv-quant 8`, vision on and, in
-those rows, the prefix cache at its auto size. Those configs `set` flags
-on top of production, so under this recipe they inherit
-`--prefix-cache-mem 8GB` and no longer reproduce the arm these rows
-measured: reproducing it now takes a config that drops the flag. No row
-of the series is flagged, and no GPU fault came during any of the three
-windows. Window oq1 alternated these runs with an oQ6e pack. Its one
-flagged row, row 33 (`oq6`, BAD:edit and IO_BUSY), is of that pack, so it
-is outside the series. The window's unscored q8 warm-up, which wrote no
-row, logged BACKUP_RUNNING. Rows 28-33 read no backup CPU. The series
-holds for that pack's folder
+those rows, the prefix cache at its auto size. A config `set`s flags on
+top of production, so under this recipe it inherits
+`--prefix-cache-mem 8GB` and `--warmup-full` unless it drops them. `q8` drops both, so it
+still serves the launch these rows measured. None of the series' nine
+rows is flagged, and no GPU fault came during any of the three windows.
+Window oq1's one flagged row is row 33 (`oq6`, BAD:edit and IO_BUSY), a
+run of the oQ6e pack, so it is outside the series. The window's unscored
+q8 warm-up, which wrote no row, logged BACKUP_RUNNING. Rows 28-33 read no
+backup CPU. The series holds for that pack's folder
 (`Qwen4-35B-A3B-MLX-Serve-8bit`), release 26.12.2, build `26.12.2-stock`,
 panel `qwen4-1` at its efforts, and a harness that descends from
 deep-mountain's 0015267. It names no launch or environment, though a
@@ -80,9 +79,9 @@ choice. On 2026-12-09 the key matches 28 non-void ledger rows, which
 served five launches, all with no environment set. A key naming the plain
 launch, `--ctx-size 262144 --kv-quant 8`, would keep the 20 rows at it.
 A re-measure waits until production's launch is settled. The caveats
-below take up what leaving the launch out costs. It replaced window w1b's
-series (26.12.1, the older pack folder, a download beside its runs), which
-judged nothing. The runs an arm that resolve 3% (`bench.py plan 3%`):
+below take up what leaving the launch out costs. The series replaced
+window w1b's series (26.12.1, the older pack folder, a download beside its
+runs), which judged nothing. The runs an arm that resolve 3% (`bench.py plan 3%`):
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
@@ -106,6 +105,10 @@ range is about 0.7 to 1.9 times the figure. Notes:
   `follow_p3k_s`, which takes two values; `follow_p10k_s` and
   `follow_p30k_s` spread over two and four steps, so most of their
   noise is real.
+- A follow-up gain must also clear 1.5 timer steps (0.01 s each) over the
+  control's median, a floor deep-mountain's PR #4 added: 9.4%, 8.3% and
+  8.3% on these rows' medians. The table's follow-up runs size a loss
+  only, and no run count proves a gain under that floor.
 - The entry holds 21 of the harness's 23 metrics. No row of this repo
   records `plain_step_ms` or `plain_share` (none of the ledger's 67 rows
   on 2026-12-09), so no change in either is judged here.

@@ -16,9 +16,9 @@ API key, hardening). This one holds only what is specific to Qwen4-35B-A3B.
 one (`config/model-pack.sha256`). `recipe.json` names the launch that
 qualified on this Mac, with the gaps `needs.measured` lists: no recorded
 row carries its `launch_sha256` yet, and window `cgm` failed the deepest of
-three needles on its follow-up, which asks at effort none which of the three
-retrieved codes comes last in alphabetical order - the model's miss, not the
-launch's. Installing it as the machine's own server is still a step nobody
+three needles on its follow-up, which then asked at effort none which of the
+three retrieved codes came last in alphabetical order - the model's miss, not
+the launch's. Installing it as the machine's own server is still a step nobody
 has taken.
 
 ## Downloads
