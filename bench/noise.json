@@ -18,9 +18,13 @@
         "effort": [
           "conc=none depth=none edit=none follow=none greedy=none prefill=default t1=none think=low thinkdef=default"
         ],
+        "workloads": [
+          "all"
+        ],
         "harness": [
           "0015267399a7",
-          "815e8a8393c4"
+          "815e8a8393c4",
+          "98d760b53518"
         ]
       },
       "noise": {
