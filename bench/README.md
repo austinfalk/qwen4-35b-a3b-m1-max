@@ -128,7 +128,8 @@ range is about 0.7 to 1.9 times the figure. Notes:
 - Only this pack folder is in the series, and `bench/configs/control.json`
   now serves it, so production's rows are judged. Rows of the repo's own
   conversion (`Qwen4-35B-A3B-8bit`), the uncensored pack, the oQ6e pack and
-  the Spellbreaker pack get no verdict. A metric belongs to one series, so
+  the Spellbreaker pack get no verdict from it. The Spellbreaker pack at
+  shared launch S has a series of its own (see the last section). A metric belongs to one series, so
   judging another pack means adding its folder to this key, which lends it
   these figures unmeasured. The key also leaves out the launch args, which
   the recipe now sets, so rows at the 8 GB prefix cache read a noise
@@ -136,3 +137,105 @@ range is about 0.7 to 1.9 times the figure. Notes:
 
 At the runs an arm the table gives, a real 3% change passes about half
 the time; twice the runs make it about 80%.
+
+## Each arm's own series, 2026-12-09 and 2026-12-10
+
+The decisions of 2026-12-09 judge each arm against the noise of its own
+runs. Each of the four series below holds one config's rows and nothing
+else. The key names the model, the build, the launch, the environment, the
+workloads and the pack the server loaded and left before the panel.
+`bench.py noise` printed each entry from the config's own rows, all from
+main. Series 0 gains `workloads: all`. Its key names the stock build and no
+launch, so without the field it would also match the prefill-only rows of
+`q8m8pf` and `q8m8c4pf`. With it, series 0 draws on the same nine rows
+as before, but it judges 15 rows, not 28: the 13 non-void partial-panel
+rows of windows qmem, cq8, cq8b and mp1 (2026-12-08 and 09: configs
+`m-*`, `t-*` and `q8pf`) now fall outside it, so a compare over them
+reads `NOISE OUT OF SERIES`.
+
+Shared launch S is one mlx-serve process for every model:
+`--ctx-size 262144 --kv-quant 8 --max-resident-models 3 --model-dir
+~/.mlx-serve/models --prefill-chunk 4096 --prefix-cache-mem 8GB
+--warmup-full`. r6 is the build `26.12.2-inkling2-m1-f41f9a73`.
+
+| Config | What it serves |
+|---|---|
+| `q8m8pf` | the 8-bit pack on stock 26.12.2 at `--ctx-size 262144 --kv-quant 8 --prefix-cache-mem 8GB --warmup-full`, the server's own prefill chunk (1024), prefill and follow-ups only |
+| `q8m8c4pf` | the same with `--prefill-chunk 4096` |
+| `q8shared` | the 8-bit pack on r6 at S, after the server loaded `Inkling-2-Mini-8bit` and switched back, the full panel |
+| `sb8shared` | `Qwen4-35B-A3B-Spellbreaker-8bit`, otherwise as `q8shared` |
+
+Each figure is the noise in percent. A `-` marks a metric the arm did not
+run.
+
+| Metric | `q8m8pf` | `q8m8c4pf` | `q8shared` | `sb8shared` |
+|---|---|---|---|---|
+| `p3k_med` | 0.1% | 2.2% | 2.7% | 2.3% |
+| `p10k_med` | 0.1% | 0.2% | 2.8% | 2.0% |
+| `p30k_med` | 0.1% | 0.1% | 1.1% | 0.8% |
+| `follow_p3k_s` | 2.8% | 2.7% | 7.8% | 7.2% |
+| `follow_p10k_s` | 2.8% | 5.3% | 5.1% | 61.3% |
+| `follow_p30k_s` | 5.1% | 73.1% | 2.0% | 6.3% |
+| `startup_s` | 3.3% | 3.6% | 3.9% | 46.7% |
+| `drafted_per_round` | 8.8% | 7.1% | 6.8% | 2.3% |
+| `copy_per_round` | 173.2% | 145.3% | 2.9% | 2.0% |
+| `greedy_med` | - | - | 1.7% | 1.6% |
+| `t1_med` | - | - | 1.2% | 2.8% |
+| `t1_tot` | - | - | 0.9% | 1.2% |
+| `edit_chars_med` | - | - | 2.1% | 1.3% |
+| `think_med` | - | - | 2.9% | 0.6% |
+| `think_tot` | - | - | 3.6% | 1.4% |
+| `thinkdef_med` | - | - | 1.6% | 3.0% |
+| `thinkdef_tot` | - | - | 1.4% | 2.5% |
+| `c2_aggregate` | - | - | 0.7% | 1.5% |
+| `c4_aggregate` | - | - | 1.7% | 1.9% |
+| `depth_0` | - | - | 5.6% | 5.2% |
+| `depth_1` | - | - | 4.3% | 11.1% |
+
+- `q8m8pf`: 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2
+- `q8m8c4pf`: 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2
+- `q8shared`: 78, 82, 85 in window sq-1; 93, 96 in window sq-2
+- `sb8shared`: 79, 81, 84 in window sq-1; 92, 95 in window sq-2
+
+Five runs give each figure a standard error of about 35%. Every metric an
+arm ran varied, so no entry leaves one out. `q8m8pf`'s three prefill
+figures are real: its runs varied by 0.07-0.09%, which rounds to 0.1%.
+These figures need a note:
+
+- Window sq-2 ran eight times. Five GPU faults and two load refusals
+  stopped the first seven, and the series take none of their rows
+  (86-90).
+- `q8m8r6`, Qwen4 alone on r6 at this recipe's launch flags and the
+  control for what sharing costs, has no series here. It has 3 clean runs
+  (rows 80 and 83 in sq-1, 94 in sq-2), short of 5. Another agent's
+  CPU-only build ran during row 91, and a Time Machine backup voids
+  row 97.
+- One run moves some figures a lot:
+  - `sb8shared`'s `startup_s` (46.7%) is row 79, the pack's first load from
+    disk: 28.5 s against 11.3-13.4 s. Without it the figure is 7.0%.
+  - Its `follow_p10k_s` (61.3%) is two runs of five, rows 79 and 92, at
+    0.54-0.55 s against 0.18 s.
+  - Row 92 also gives most of its `thinkdef_med` (3.0%: 54.0 tok/s against
+    57.1-58.5), `c4_aggregate` (1.9%) and `follow_p3k_s` (7.2%). Without
+    it those read 1.1%, 0.5% and 3.5%.
+  - Its `depth_1` (11.1%) spreads over every run, 41.3-55.5 tok/s. Leaving
+    out the lowest run, row 84, gives 8.6%.
+  - `q8shared`'s `think_med` (2.9%) and `c4_aggregate` (1.7%) are row 96:
+    55.4 against 58.5-59.7 tok/s and 84.0 against 87.1-87.4. Without it they
+    read 0.9% and 0.1%.
+  - Its `follow_p3k_s` (7.8%) is row 85's 0.19 s against 0.16-0.17; without
+    it, 3.1%. Its `startup_s` (3.9%) is row 78's 13.4 s; the other four
+    runs read 12.3 s.
+  - `q8m8c4pf`'s `p3k_med` (2.2%) is row 68, the first run of e5q-1, at
+    689.2 tok/s against 722.6-726.2. Its `follow_p30k_s` (73.1%) is row
+    71's 0.60 s against 0.17-0.18 s.
+- Prefill at S was slower in sq-2 than in sq-1. `q8shared`'s `p3k_med` read
+  652-658 tok/s in sq-1 and 617-633 in sq-2, and `sb8shared`'s read
+  634-654 and 620-629. So most of the shared arms' 2-3% prefill noise lies
+  between windows. `q8m8r6`, alone, read 716-723 in both windows.
+- `copy_per_round` on the prefill-only arms (173%, 145%) comes from the
+  follow-ups' few drafted tokens. Three runs of each record it, with
+  values from 0 to 4, so it resolves nothing there. Their
+  `drafted_per_round` (7-9%) is the same kind of figure.
+- Only these packs, builds and launches are in the four series. A row of
+  another pack, build or launch reads series 0 or no series.

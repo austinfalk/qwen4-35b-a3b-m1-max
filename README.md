@@ -64,7 +64,9 @@ The recipe's `evidence` names the windows behind it.
 The recipe has not qualified yet. No bench row carries its
 `launch_sha256`, and `needs.measured` says which gates have not run at
 this launch. The noise was measured with the prefix cache at its auto
-size, not at 8 GB.
+size, not at 8 GB. The arms of the 2026-12-09 decisions (the prefill
+chunk, and the shared launch with Inkling 2 Mini) each have a series of their
+own, which [`bench/README.md`](bench/README.md) lists.
 
 ## Pending decisions
 
