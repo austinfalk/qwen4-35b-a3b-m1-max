@@ -72,16 +72,22 @@ run of the oQ6e pack, so it is outside the series. The window's unscored
 q8 warm-up, which wrote no row, logged BACKUP_RUNNING. Rows 28-33 read no
 backup CPU. The series holds for that pack's folder
 (`Qwen4-35B-A3B-MLX-Serve-8bit`), release 26.12.2, build `26.12.2-stock`,
-panel `qwen4-1` at its efforts, and a harness that descends from
-deep-mountain's 0015267. It names no launch or environment, though a
-key may name both from deep-mountain 815e8a8 on. Leaving them out is a
-choice. On 2026-12-09 the key matches 28 non-void ledger rows, which
-served five launches, all with no environment set. A key naming the plain
-launch, `--ctx-size 262144 --kv-quant 8`, would keep the 20 rows at it.
+panel `qwen4-1` at its efforts, a harness that descends from
+deep-mountain's 0015267 and, from 2026-12-10, `workloads: all` (the full
+panel only). It names no launch or environment, though a key may name
+both from deep-mountain 815e8a8 on. Leaving them out is a choice. On
+2026-12-09 the key, then without `workloads`, matched 28 non-void ledger
+rows over five launches, all with no environment set. With `workloads:
+all` it matches 15 (rows 28, 30, 32, 34-39, 47, 52, 61, 63, 65 and 67)
+over two launches, 14 of them at the plain launch, `--ctx-size 262144
+--kv-quant 8`.
 A re-measure waits until production's launch is settled. The caveats
 below take up what leaving the launch out costs. The series replaced
 window w1b's series (26.12.1, the older pack folder, a download beside its
-runs), which judged nothing. The runs an arm that resolve 3% (`bench.py plan 3%`):
+runs), which judged nothing. The runs an arm that resolve 3% at this
+series' figures (`bench.py plan 3%` read them before the series of
+2026-12-10; it now takes the largest count over every series, see the last
+section):
 
 | Metric | Noise | Runs an arm for 3% |
 |---|---|---|
@@ -129,11 +135,12 @@ range is about 0.7 to 1.9 times the figure. Notes:
   now serves it, so production's rows are judged. Rows of the repo's own
   conversion (`Qwen4-35B-A3B-8bit`), the uncensored pack, the oQ6e pack and
   the Spellbreaker pack get no verdict from it. The Spellbreaker pack at
-  shared launch S has a series of its own (see the last section). A metric belongs to one series, so
-  judging another pack means adding its folder to this key, which lends it
-  these figures unmeasured. The key also leaves out the launch args, which
-  the recipe now sets, so rows at the 8 GB prefix cache read a noise
-  measured at the cache's auto size.
+  shared launch S has a series of its own (see the last section). Judging
+  another pack means adding its folder to this key, which lends it these
+  figures unmeasured, or measuring a series of its own whose key shares no
+  row with this one. The key also leaves out the launch args, which the
+  recipe now sets, so full-panel rows at the 8 GB prefix cache read a
+  noise measured at the cache's auto size.
 
 At the runs an arm the table gives, a real 3% change passes about half
 the time; twice the runs make it about 80%.
@@ -141,17 +148,18 @@ the time; twice the runs make it about 80%.
 ## Each arm's own series, 2026-12-09 and 2026-12-10
 
 The decisions of 2026-12-09 judge each arm against the noise of its own
-runs. Each of the four series below holds one config's rows and nothing
+runs. Each of the three series below holds one config's rows and nothing
 else. The key names the model, the build, the launch, the environment, the
 workloads and the pack the server loaded and left before the panel.
 `bench.py noise` printed each entry from the config's own rows, all from
 main. Series 0 gains `workloads: all`. Its key names the stock build and no
 launch, so without the field it would also match the prefill-only rows of
 `q8m8pf` and `q8m8c4pf`. With it, series 0 draws on the same nine rows
-as before, but it judges 15 rows, not 28: the 13 non-void partial-panel
-rows of windows qmem, cq8, cq8b and mp1 (2026-12-08 and 09: configs
-`m-*`, `t-*` and `q8pf`) now fall outside it, so a compare over them
-reads `NOISE OUT OF SERIES`.
+as before, but it matches 15 rows, not 39 (38 not void). The 10 e5q rows
+move to series 1 and 2. The 13 non-void partial-panel rows of windows
+qmem, cq8, cq8b and mp1 (2026-12-08 and 09: configs `m-*`, `t-*` and
+`q8pf`) now fall outside every series, so a compare over them reads
+`NOISE OUT OF SERIES`.
 
 Shared launch S is one mlx-serve process for every model:
 `--ctx-size 262144 --kv-quant 8 --max-resident-models 3 --model-dir
@@ -162,80 +170,114 @@ Shared launch S is one mlx-serve process for every model:
 |---|---|
 | `q8m8pf` | the 8-bit pack on stock 26.12.2 at `--ctx-size 262144 --kv-quant 8 --prefix-cache-mem 8GB --warmup-full`, the server's own prefill chunk (1024), prefill and follow-ups only |
 | `q8m8c4pf` | the same with `--prefill-chunk 4096` |
-| `q8shared` | the 8-bit pack on r6 at S, after the server loaded `Inkling-2-Mini-8bit` and switched back, the full panel |
-| `sb8shared` | `Qwen4-35B-A3B-Spellbreaker-8bit`, otherwise as `q8shared` |
+| `sb8shared` | `Qwen4-35B-A3B-Spellbreaker-8bit` on r6 at S, after the server loaded `Inkling-2-Mini-8bit` and switched back, the full panel |
 
 Each figure is the noise in percent. A `-` marks a metric the arm did not
 run.
 
-| Metric | `q8m8pf` | `q8m8c4pf` | `q8shared` | `sb8shared` |
-|---|---|---|---|---|
-| `p3k_med` | 0.1% | 2.2% | 2.7% | 2.3% |
-| `p10k_med` | 0.1% | 0.2% | 2.8% | 2.0% |
-| `p30k_med` | 0.1% | 0.1% | 1.1% | 0.8% |
-| `follow_p3k_s` | 2.8% | 2.7% | 7.8% | 7.2% |
-| `follow_p10k_s` | 2.8% | 5.3% | 5.1% | 61.3% |
-| `follow_p30k_s` | 5.1% | 73.1% | 2.0% | 6.3% |
-| `startup_s` | 3.3% | 3.6% | 3.9% | 46.7% |
-| `drafted_per_round` | 8.8% | 7.1% | 6.8% | 2.3% |
-| `copy_per_round` | 173.2% | 145.3% | 2.9% | 2.0% |
-| `greedy_med` | - | - | 1.7% | 1.6% |
-| `t1_med` | - | - | 1.2% | 2.8% |
-| `t1_tot` | - | - | 0.9% | 1.2% |
-| `edit_chars_med` | - | - | 2.1% | 1.3% |
-| `think_med` | - | - | 2.9% | 0.6% |
-| `think_tot` | - | - | 3.6% | 1.4% |
-| `thinkdef_med` | - | - | 1.6% | 3.0% |
-| `thinkdef_tot` | - | - | 1.4% | 2.5% |
-| `c2_aggregate` | - | - | 0.7% | 1.5% |
-| `c4_aggregate` | - | - | 1.7% | 1.9% |
-| `depth_0` | - | - | 5.6% | 5.2% |
-| `depth_1` | - | - | 4.3% | 11.1% |
+| Metric | `q8m8pf` | `q8m8c4pf` | `sb8shared` |
+|---|---|---|---|
+| `p3k_med` | 0.1% | 2.2% | 2.3% |
+| `p10k_med` | 0.1% | 0.2% | 2.0% |
+| `p30k_med` | 0.1% | 0.1% | 0.8% |
+| `follow_p3k_s` | 2.8% | 2.7% | 7.2% |
+| `follow_p10k_s` | 2.8% | 5.3% | 61.3% |
+| `follow_p30k_s` | 5.1% | 73.1% | 6.3% |
+| `startup_s` | 3.3% | 3.6% | 46.7% |
+| `drafted_per_round` | 8.8% | 7.1% | 2.3% |
+| `copy_per_round` | 173.2% | 145.3% | 2.0% |
+| `greedy_med` | - | - | 1.6% |
+| `t1_med` | - | - | 2.8% |
+| `t1_tot` | - | - | 1.2% |
+| `edit_chars_med` | - | - | 1.3% |
+| `think_med` | - | - | 0.6% |
+| `think_tot` | - | - | 1.4% |
+| `thinkdef_med` | - | - | 3.0% |
+| `thinkdef_tot` | - | - | 2.5% |
+| `c2_aggregate` | - | - | 1.5% |
+| `c4_aggregate` | - | - | 1.9% |
+| `depth_0` | - | - | 5.2% |
+| `depth_1` | - | - | 11.1% |
 
 - `q8m8pf`: 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2
 - `q8m8c4pf`: 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2
-- `q8shared`: 78, 82, 85 in window sq-1; 93, 96 in window sq-2
 - `sb8shared`: 79, 81, 84 in window sq-1; 92, 95 in window sq-2
 
 Five runs give each figure a standard error of about 35%. Every metric an
-arm ran varied, so no entry leaves one out. `q8m8pf`'s three prefill
-figures are real: its runs varied by 0.07-0.09%, which rounds to 0.1%.
+arm ran varied, so no entry leaves one out. Two arms of these decisions
+have no series yet:
+
+- `q8shared`, the 8-bit pack on r6 at S (as `sb8shared` with the plain
+  pack), has 4 clean runs: rows 78, 82 and 85 in sq-1 and 93 in sq-2.
+  Row 96 ran under a Time Machine backup: a local snapshot is stamped
+  17:59:03, inside its run step (17:57:34-18:12:03), and its end load read
+  7.79. The harness samples backup CPU only at a step's start and end, so
+  the row carries no flag, but the next row, 97, does. A fifth run is
+  queued in window qp-1.
+- `q8m8r6`, Qwen4 alone on r6 at this recipe's launch flags and the
+  control for what sharing costs, has 3 clean runs (rows 80 and 83 in
+  sq-1, 94 in sq-2), short of 5. Another agent's CPU-only build ran
+  during row 91, and the backup voids row 97.
+
 These figures need a note:
 
 - Window sq-2 ran eight times. Five GPU faults and two load refusals
   stopped the first seven, and the series take none of their rows
-  (86-90).
-- `q8m8r6`, Qwen4 alone on r6 at this recipe's launch flags and the
-  control for what sharing costs, has no series here. It has 3 clean runs
-  (rows 80 and 83 in sq-1, 94 in sq-2), short of 5. Another agent's
-  CPU-only build ran during row 91, and a Time Machine backup voids
-  row 97.
+  (86-90). Other agents' CPU jobs also ran during each of those rows.
+- A clean row has no void flag, no CPU job beside it and no backup during
+  it. The CPU-job log began at 2026-12-10 10:15 and the GPU-sharing watch
+  at 16:37, so for windows e5q-1, e5q-2 and sq-1 (rows 68-85) clean rests
+  on the ledger's flags, a start load of 1.3-2.4 and window logs with no
+  load wait.
+- Row 92 (`sb8shared`) began after the harness waited out a load of 5.0
+  (16:54-16:56) that no logged job explains, and started at load 3.79,
+  the highest of these arms' runs. It has no void flag and started under
+  the harness's 4.0, so it stays.
+- The rows left out are recorded outside the repo, so `compare` by config
+  name takes them in: row 90 for `sb8shared`, row 96 for `q8shared`, and
+  rows 86-89, 91 and 97 for `q8m8r6`. Select these arms by row number.
+- Each slow follow-up (0.54-0.60 s against 0.15-0.23 s) is a partial
+  prefix-cache hit: the server matched about 96 fewer tokens of the
+  earlier prompt (`follow_p10k_cached` 11543 and 11544 against
+  11637-11641, `follow_p30k_cached` 33386 and 33388 against
+  33481-33485). Misses per arm: `q8m8pf` 0 of 5, `q8m8c4pf` 1 of 5 (row
+  71, p30k), `sb8shared` 2 of 5 (rows 79 and 92, p10k), `q8shared` 0 of
+  4, `q8m8r6` 1 of 3 (row 83, p30k), on stock and r6, alone and shared.
+  So `sb8shared`'s `follow_p10k_s` (61.3%) and `q8m8c4pf`'s
+  `follow_p30k_s` (73.1%) say where a miss fell, not how noisy the setup
+  is, and a compare of follow-up times cannot show a difference in miss
+  rate. Count the misses instead.
 - One run moves some figures a lot:
   - `sb8shared`'s `startup_s` (46.7%) is row 79, the pack's first load from
     disk: 28.5 s against 11.3-13.4 s. Without it the figure is 7.0%.
-  - Its `follow_p10k_s` (61.3%) is two runs of five, rows 79 and 92, at
-    0.54-0.55 s against 0.18 s.
   - Row 92 also gives most of its `thinkdef_med` (3.0%: 54.0 tok/s against
     57.1-58.5), `c4_aggregate` (1.9%) and `follow_p3k_s` (7.2%). Without
     it those read 1.1%, 0.5% and 3.5%.
   - Its `depth_1` (11.1%) spreads over every run, 41.3-55.5 tok/s. Leaving
     out the lowest run, row 84, gives 8.6%.
-  - `q8shared`'s `think_med` (2.9%) and `c4_aggregate` (1.7%) are row 96:
-    55.4 against 58.5-59.7 tok/s and 84.0 against 87.1-87.4. Without it they
-    read 0.9% and 0.1%.
-  - Its `follow_p3k_s` (7.8%) is row 85's 0.19 s against 0.16-0.17; without
-    it, 3.1%. Its `startup_s` (3.9%) is row 78's 13.4 s; the other four
-    runs read 12.3 s.
   - `q8m8c4pf`'s `p3k_med` (2.2%) is row 68, the first run of e5q-1, at
-    689.2 tok/s against 722.6-726.2. Its `follow_p30k_s` (73.1%) is row
-    71's 0.60 s against 0.17-0.18 s.
-- Prefill at S was slower in sq-2 than in sq-1. `q8shared`'s `p3k_med` read
-  652-658 tok/s in sq-1 and 617-633 in sq-2, and `sb8shared`'s read
-  634-654 and 620-629. So most of the shared arms' 2-3% prefill noise lies
-  between windows. `q8m8r6`, alone, read 716-723 in both windows.
+    689.2 tok/s against 722.6-726.2.
+- Prefill at S was slower in sq-2 than in sq-1, before the backup began.
+  `sb8shared`'s `p3k_med` read 634-654 tok/s in sq-1 and 620-629 in sq-2,
+  and `q8shared`'s 652-658 and 633. By window mean, p3k fell 3.3-3.4%,
+  p10k 2.5-3.2% and p30k 0.5-1.3%. So most of `sb8shared`'s prefill noise
+  lies between windows, and an arm with more of its runs in one window
+  than another reads that window's level. `q8m8r6`, alone, read 716-723
+  in sq-1 and 723 in its one clean sq-2 run (row 94).
+- `q8m8pf`'s prefill figures (0.1%) are real: its runs varied by
+  0.06-0.09%. But its two windows ran 47 minutes apart (e5q-1 ended at
+  00:25, e5q-2 began at 01:12). The harness counts them as two because
+  each row names its window; rows with no window name that close would
+  count as one (`WINDOW_GAP_H`, 2 h). So they sample little drift between
+  windows, where Qwen4 alone on r6 read 716-723 tok/s in sq-1 and 723 in
+  sq-2, about ten hours later. Two arms at 0.1% give an MDE of about 0.13%, so a declared
+  prefill target would count a drift of that size as a gain.
 - `copy_per_round` on the prefill-only arms (173%, 145%) comes from the
   follow-ups' few drafted tokens. Three runs of each record it, with
   values from 0 to 4, so it resolves nothing there. Their
   `drafted_per_round` (7-9%) is the same kind of figure.
-- Only these packs, builds and launches are in the four series. A row of
-  another pack, build or launch reads series 0 or no series.
+- A row whose pack, build, launch, workloads or switch matches none of
+  these keys reads series 0 or no series. For example, window sr7-1's
+  `q8sharedsp` rows (98 and 103) run the plain pack on r6 at S after the
+  same switch, but only greedy and thinkdef, so they read
+  `NOISE OUT OF SERIES`.

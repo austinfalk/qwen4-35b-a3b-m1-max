@@ -61,12 +61,16 @@ Every bench row records `launch_sha256`, the recipe's hash of its
 noise, and [`bench/README.md`](bench/README.md) says how it was measured.
 The recipe's `evidence` names the windows behind it.
 
-The recipe has not qualified yet. No bench row carries its
-`launch_sha256`, and `needs.measured` says which gates have not run at
-this launch. The noise was measured with the prefix cache at its auto
-size, not at 8 GB. The arms of the 2026-12-09 decisions (the prefill
-chunk, and the shared launch with Inkling 2 Mini) each have a series of their
-own, which [`bench/README.md`](bench/README.md) lists.
+The recipe has not qualified yet. Every row since row 68 carries its
+`launch_sha256`, but that names the recipe a row ran under, not the row's
+own launch: no full-panel row has run this launch, and only rows 69, 70,
+73, 75 and 76 ran it at all (prefill and follow-ups). `needs.measured`
+says which gates have not run at this launch. The full panel's noise was measured with the prefix cache at
+its auto size, not at 8 GB. Prefill and follow-ups at this exact launch
+have a series of their own (`q8m8pf`), as do the other arms of the
+2026-12-09 decisions but two: the plain pack on r6 at the shared launch (4
+clean runs of the 5 a series needs, a fifth queued) and alone on r6 (3).
+[`bench/README.md`](bench/README.md) lists them.
 
 ## Pending decisions
 
