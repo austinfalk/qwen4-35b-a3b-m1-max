@@ -108,8 +108,8 @@ class Recipe(unittest.TestCase):
                          "bench/settings.json serves a folder the pack pin does not name")
 
     def test_the_served_pack_is_in_a_noise_series(self):
-        """A metric belongs to one series, and a series names the pack folders it holds: the folder bench runs
-        serve has to be one of them, or production's rows get no verdict."""
+        """A row reads the one series whose key holds it, and a series names the pack folders it holds: the folder
+        bench runs serve has to be one of them, or production's rows get no verdict."""
         noise = json.loads((REPO / "bench" / "noise.json").read_text())
         folders = {m for e in noise["series"] for m in e["key"]["model"]}
         self.assertIn(Path(SETTINGS["pack"]).name, folders)
