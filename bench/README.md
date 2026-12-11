@@ -210,7 +210,7 @@ have no series yet:
 - `q8shared`, the 8-bit pack on r6 at S (as `sb8shared` with the plain
   pack), has 4 clean runs: rows 78, 82 and 85 in sq-1 and 93 in sq-2.
   Row 96 ran under a Time Machine backup: a local snapshot is stamped
-  17:59:03, inside its run step (17:57:34-18:12:03), and its end load read
+  17:59:03, inside its run step (17:56:56-18:12:15), and its end load read
   7.79. The harness samples backup CPU only at a step's start and end, so
   the row carries no flag, but the next row, 97, does. A fifth run is
   queued in window qp-1.
@@ -224,6 +224,8 @@ These figures need a note:
 - Window sq-2 ran eight times. Five GPU faults and two load refusals
   stopped the first seven, and the series take none of their rows
   (86-90). Other agents' CPU jobs also ran during each of those rows.
+  Window sq-1 stopped once too, on a GPU fault in its warm-up (04:34),
+  before it wrote a row.
 - A clean row has no void flag, no CPU job beside it and no backup during
   it. The CPU-job log began at 2026-12-10 10:15 and the GPU-sharing watch
   at 16:37, so for windows e5q-1, e5q-2 and sq-1 (rows 68-85) clean rests
@@ -231,7 +233,7 @@ These figures need a note:
   load wait.
 - Row 92 (`sb8shared`) began after the harness waited out a load of 5.0
   (16:54-16:56) that no logged job explains, and started at load 3.79,
-  the highest of these arms' runs. It has no void flag and started under
+  the highest of these arms' clean runs. It has no void flag and started under
   the harness's 4.0, so it stays.
 - The rows left out are recorded outside the repo, so `compare` by config
   name takes them in: row 90 for `sb8shared`, row 96 for `q8shared`, and
@@ -268,9 +270,9 @@ These figures need a note:
   0.06-0.09%. But its two windows ran 47 minutes apart (e5q-1 ended at
   00:25, e5q-2 began at 01:12). The harness counts them as two because
   each row names its window; rows with no window name that close would
-  count as one (`WINDOW_GAP_H`, 2 h). So they sample little drift between
-  windows, where Qwen4 alone on r6 read 716-723 tok/s in sq-1 and 723 in
-  sq-2, about ten hours later. Two arms at 0.1% give an MDE of about 0.13%, so a declared
+  count as one (`WINDOW_GAP_H`, 2 h). So they sample little of the drift
+  between windows, which at S moved p3k by 3.3-3.4% from sq-1 to sq-2,
+  11-12 hours later. Two arms at 0.1% give an MDE of about 0.13%, so a declared
   prefill target would count a drift of that size as a gain.
 - `copy_per_round` on the prefill-only arms (173%, 145%) comes from the
   follow-ups' few drafted tokens. Three runs of each record it, with

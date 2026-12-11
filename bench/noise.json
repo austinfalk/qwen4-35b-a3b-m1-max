@@ -1,5 +1,5 @@
 {
-  "source": "bench.py noise over nine panels of the 8-bit pack at dd863408 on stock 26.12.2, served with --ctx-size 262144 and --kv-quant 8, over windows oq1, nq8a and nq8b on deep-mountain's harness; it replaces window w1b's series",
+  "source": "Each series names its own source. The first, series 0: bench.py noise over nine panels of the 8-bit pack at dd863408 on stock 26.12.2, served with --ctx-size 262144 and --kv-quant 8, over windows oq1, nq8a and nq8b on deep-mountain's harness; it replaces window w1b's series",
   "series": [
     {
       "key": {
