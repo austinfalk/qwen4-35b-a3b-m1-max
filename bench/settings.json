@@ -72,7 +72,7 @@
     "corpus": {
       "gate": {
         "from": "src",
-        "commit": null,
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
         "files": [
           "README.md",
           "docs/cli.md",
@@ -88,10 +88,10 @@
         ]
       },
       "grow": {
-        "commit": null
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d"
       },
       "kld": {
-        "commit": null,
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
         "patches": null
       }
     }

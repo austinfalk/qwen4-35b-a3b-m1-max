@@ -8,14 +8,23 @@
 # Upstream's source at this commit, built the way upstream's release workflow
 # builds it, under recipe.json's five patches: production runs the patched
 # build, and the sibling inkling-2-mini-m1-max repo pins the same commit and
-# the same patch bytes, so one process serves both models' packs. No tag names
-# the commit, so the build fetches it by its own name; the commit is checked
-# after the fetch, so a rewritten branch fails the build instead of building
-# something else. MLX_SERVE_TAG is what the recipe's schema calls a tag: the
-# branch the commit is on, and the first part of the build folder's name.
+# the same patch bytes, so one process serves both models' packs.
+# MLX_SERVE_TAG is what the recipe's schema calls a tag: the branch the commit
+# is on, and the first part of the build folder's name. No tag names the
+# commit, so the build fetches it by its SHA-1, which is the commit or nothing;
+# a branch that moves or is rewritten cannot change what is built, and unlike a
+# tag pin there is no second check to report that it moved.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
 MLX_SERVE_TAG=main
 MLX_SERVE_COMMIT=b0e52437536096902a49df6864194af9d32dd31f
+# The patch set, as the decision card records it: the first 8 of the SHA-256 of
+# the five patch files' bytes joined in recipe.json's order. The commit alone
+# does not say what was built, because the patches are what make this binary,
+# and this hash is order-sensitive where a per-file checksum is not.
+# bench/test_recipe.py computes it from engine.patches and fails on any
+# difference, so editing a patch, reordering the list, adding one or dropping
+# one has to move this pin too.
+MLX_SERVE_PATCHSET=98b110a9
 # What the commit's build downloads, checked by deep-mountain/bench/build.sh
 # through recipe.json's engine.deps, which bench/test_recipe.py ties to these:
 # the Zig that its scripts/fetch-zig.sh pins (ziglang.org's own checksum), and
