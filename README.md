@@ -22,6 +22,13 @@ Tailscale with an API key.
 | [inkling-2-mini-m1-max](https://github.com/austinfalk/inkling-2-mini-m1-max) | Inkling 2 Mini's recipe |
 | qwen4-35b-a3b-m1-max, this repo | Qwen4-35B-A3B's recipe |
 
+Releases live in deep-mountain. A release names one tested combination of
+the engine, both models' recipes and the launch, and only deep-mountain
+holds all three, so since 2026-12-12 it is the only repo that releases.
+This repo has never released and has no tags. A change here reaches
+production as a commit deep-mountain's `recipes.json` pins; the process is
+in `deep-mountain/docs/releases.md`, the submodule at `deep-mountain/`.
+
 ## The goal
 
 The goal is the fastest setup that qualifies. A setup qualifies when it
