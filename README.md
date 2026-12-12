@@ -50,7 +50,9 @@ setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 
 - The engine: mlx-serve v26.12.2 at `c05df81c`, with no patches.
 - The pack: ddalcu's [8-bit MLX pack](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit)
-  at `dd863408`, about 61 GB.
+  at `dd863408`, 60,839,678,010 bytes in the 25 files of
+  `config/model-pack.sha256`, 56.7 GiB. The server serves it from
+  `~/.mlx-serve/models/Qwen4-35B-A3B-8bit`.
 - The accuracy reference: the BF16 release, `Qwen/Qwen4-35B-A3B` at
   `c93e56b8`.
 - The launch flags: `--ctx-size 262144 --kv-quant 8 --prefix-cache-mem 8GB
@@ -87,6 +89,10 @@ existing clone. Run each command from this repo's top level.
 
 1. Download the pack and check each file against its manifest:
    `sh scripts/fetch.sh ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit dd863408fa326a58cb2ee17611d85a2a25a81aac config/model-pack.sha256`
+   It lands the repo at `~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`;
+   move that folder to `~/.mlx-serve/models/Qwen4-35B-A3B-8bit`, which is
+   where the server serves it from. A pack the server serves is a folder
+   directly under `~/.mlx-serve/models`, named as requests name it.
 2. Build the engine the recipe pins: `sh deep-mountain/bench/build.sh`
 3. Check the recipe: `python3 deep-mountain/scripts/check-recipe.py`
 4. Check the bench settings, the noise and the configs:

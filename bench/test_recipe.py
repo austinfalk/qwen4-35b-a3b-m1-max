@@ -86,7 +86,10 @@ class Recipe(unittest.TestCase):
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,
         its downloads, the release, and the pack, upstream's at its pinned revision, with the manifest that names it
-        and hashes to its pin."""
+        and hashes to its pin. The folder the bench serves that pack from is checked against the recipe, not the
+        pack pin: since 2026-12-12 the served packs are flat folders directly under the models directory, so the
+        folder no longer carries the Hugging Face repo's name and what ties it to this recipe is the model and the
+        variant it names. The manifest is what says which Hugging Face pack the folder holds."""
         p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
                     "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "UPSTREAM_PACK_REPO",
                     "UPSTREAM_PACK_REVISION", "UPSTREAM_PACK_MANIFEST_SHA256")
@@ -104,8 +107,8 @@ class Recipe(unittest.TestCase):
         source = (REPO / w["source"]["manifest"]).read_text()
         self.assertTrue(source.startswith("# {} at {}: ".format(p["LLM_SOURCE_REPO"], p["LLM_SOURCE_REVISION"])),
                         "config/model-source.sha256 was not written again at the pinned revision")
-        self.assertEqual(Path(SETTINGS["pack"]).name, p["UPSTREAM_PACK_REPO"].split("/")[-1],
-                         "bench/settings.json serves a folder the pack pin does not name")
+        self.assertEqual(Path(SETTINGS["pack"]).name.lower(), f"{RECIPE['model']}-{RECIPE['variant']}",
+                         "bench/settings.json serves a folder that does not name this recipe's model and variant")
 
     def test_the_served_pack_is_in_a_noise_series(self):
         """A row reads the one series whose key holds it, and a series names the pack folders it holds: the folder
@@ -114,6 +117,16 @@ class Recipe(unittest.TestCase):
         folders = {m for e in noise["series"] for m in e["key"]["model"]}
         self.assertIn(Path(SETTINGS["pack"]).name, folders)
 
+    def test_the_local_conversion_shares_no_folder_name_with_a_series(self):
+        """scripts/convert.sh writes this repo's own conversion to a folder no noise series names. A row reads its
+        series by the pack folder's last path component alone (bench.py's pack_of), so two packs under that one name
+        share a verdict: the conversion would draw figures from windows that served upstream's pack. Since
+        2026-12-12 upstream's pack is served from a flat folder whose name the conversion's used to match."""
+        name = re.search(r"^name=(\S+)$", (REPO / "scripts" / "convert.sh").read_text(), re.M)
+        self.assertIsNotNone(name, "scripts/convert.sh no longer sets the pack folder with a name= line")
+        noise = json.loads((REPO / "bench" / "noise.json").read_text())
+        self.assertNotIn(name.group(1), {m for e in noise["series"] for m in e["key"]["model"]})
+
     def test_watched_revisions_are_the_pins(self):
         """deep-mountain/bench/watch.sh reads the Hugging Face repos to watch from the recipe's weights (the release
         and upstream's pack), and this repo pins no other, so the settings add none."""
@@ -121,11 +134,12 @@ class Recipe(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The production binary and pack (upstream's, in the folder fetch.sh writes), the corpus's
-        source tree, the lock and probe's python (scripts/convert.sh's venv) are the paths lib.sh's scripts use."""
+        """The production binary and pack (the flat folder under lib.sh's models directory that the server finds
+        the pack by), the corpus's source tree, the lock and probe's python (scripts/convert.sh's venv) are the
+        paths lib.sh's scripts use."""
         v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "MODELS", "GPU_LOCK")
         self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
-        self.assertEqual(f"{v['MODELS']}/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit", os.path.expanduser(SETTINGS["pack"]))
+        self.assertEqual(f"{v['MODELS']}/Qwen4-35B-A3B-8bit", os.path.expanduser(SETTINGS["pack"]))
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
         self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())

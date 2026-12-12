@@ -71,7 +71,9 @@ Window oq1's one flagged row is row 33 (`oq6`, BAD:edit and IO_BUSY), a
 run of the oQ6e pack, so it is outside the series. The window's unscored
 q8 warm-up, which wrote no row, logged BACKUP_RUNNING. Rows 28-33 read no
 backup CPU. The series holds for that pack's folder
-(`Qwen4-35B-A3B-MLX-Serve-8bit`), release 26.12.2, build `26.12.2-stock`,
+(`Qwen4-35B-A3B-MLX-Serve-8bit`, and since 2026-12-12 also
+`Qwen4-35B-A3B-8bit`, the same bytes in a flat folder under the models
+directory), release 26.12.2, build `26.12.2-stock`,
 panel `qwen4-1` at its efforts, a harness that descends from
 deep-mountain's 0015267 and, from 2026-12-10, `workloads: all` (the full
 panel only). It names no launch or environment, though a key may name
@@ -131,9 +133,12 @@ range is about 0.7 to 1.9 times the figure. Notes:
 - Same-setup A/As under these figures: nq8a against nq8b reads `NEUTRAL`;
   oq1 against nq8a, nq8b or both reads `CONFIRM` on a `think_tot` loss of
   6.2% (ratio 0.957-0.958, bar 4.2-4.9%), the earliest window reasoning faster.
-- Only this pack folder is in the series, and `bench/configs/control.json`
-  now serves it, so production's rows are judged. Rows of the repo's own
-  conversion (`Qwen4-35B-A3B-8bit`), the uncensored pack, the oQ6e pack and
+- Only this pack folder is in the series, under either of its two names,
+  and `bench/configs/control.json` now serves it, so production's rows are
+  judged. Rows of the repo's own conversion (`Qwen4-35B-A3B-8bit-local`,
+  renamed on 2026-12-12 so it no longer shares a folder name with
+  upstream's pack, which would have lent it these figures unmeasured), the
+  uncensored pack, the oQ6e pack and
   the Spellbreaker pack get no verdict from it. The Spellbreaker pack at
   shared launch S has a series of its own (see the last section). Judging
   another pack means adding its folder to this key, which lends it these
