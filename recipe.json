@@ -9,13 +9,34 @@
   "engine": {
     "name": "mlx-serve",
     "git": "https://github.com/ddalcu/mlx-serve.git",
-    "tag": "v26.12.2",
-    "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
-    "patches": [],
+    "tag": "main",
+    "commit": "b0e52437536096902a49df6864194af9d32dd31f",
+    "patches": [
+      {
+        "path": "patches/inkling2-m1.patch",
+        "sha256": "c23f2972cfab004ea87feb39cf466a24eb35318680bb2e22600b45bf5762ea09"
+      },
+      {
+        "path": "patches/inkling2-m1-speed.patch",
+        "sha256": "e8aae731c9a33a6e505e692e5737985d03152e111a115bbf105fa5cc4d411bd1"
+      },
+      {
+        "path": "patches/per-model-buffer-limits.patch",
+        "sha256": "cffebc9684619b6f453a17c0eabf3f2d89ff8ecca6f439f333a0f766971be569"
+      },
+      {
+        "path": "patches/prefill-chunk-ceiling.patch",
+        "sha256": "0ac0a86120e1e21168b12a8c70ce616a72401d73f88d75ec455f7acd0dc0a2ee"
+      },
+      {
+        "path": "patches/restore-lien.patch",
+        "sha256": "971cc9d9d2a86a839aebc73b08abd51b78ee436af015563e6389f645ced8d189"
+      }
+    ],
     "deps": {
       "zig": {
-        "version": "0.17.0",
-        "sha256": "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a"
+        "version": "0.17.1",
+        "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
       },
       "libllama": {
         "version": "b12774",
@@ -38,16 +59,14 @@
       "--ctx-size": "262144",
       "--kv-quant": "8",
       "--prefix-cache-mem": "8GB",
-      "--warmup-full": null
+      "--prefill-chunk": "4096",
+      "--warmup-full": null,
+      "--max-resident-models": "3"
     },
     "env": {}
   },
-  "launch_sha256": "9200a24ef9aec7115eb0c593ba61a6e41da112f63cd74caecdfc2dfa66589c66",
-  "needs": {
-    "memory_gb": 53.2,
-    "disk_gb": 56.7,
-    "measured": "GiB both. Memory: window cgm, the long-session and needle gates at this launch, peak wired plus compressed 51.3-53.2 GiB over four gate rows, GPU in use 48.0-48.8 GiB, swap level 1.38 GiB with nothing swapped out. Disk: the 25 files of config/model-pack.sha256, 60,839,678,010 bytes. Of the evidence windows only cgm and cq8b ran this launch's prefix cache; oq1, nq8a, nq8b and gq8 ran the cache at its auto size, and the graded, followtools and odd gates have not run at this launch. cgm's needle gate failed on the deepest of three (255K), which is why its step exited non-zero: the failing sub-check is the follow-up, “which of these three codes comes last in alphabetical order”, asked at effort none after the answer had retrieved all three: a known miss of the model's at that effort, not a property of this launch. Every ledger row since row 68 carries this launch_sha256, and so do the gates rows run at S (q8shared, q8pmenv), but it names the recipe a row ran under, not its own launch: of those ledger rows, only 69, 70, 73, 75 and 76 ran this launch (prefill and follow-ups). Moving weights.source to c93e56b8 changed launch_sha256 without changing a served byte: the pack, the args and the environment are the same, and the source pin is not read at serve time."
-  },
+  "launch_sha256": "1d411e7a3fdbfb49d0e99f0689d119519f13bb1a121f386a8353def29601ae91",
+  "needs": null,
   "bench": {
     "series": "qwen4",
     "noise": "bench/noise.json",
@@ -55,17 +74,10 @@
   },
   "evidence": {
     "release": null,
-    "windows": [
-      "oq1",
-      "nq8a",
-      "nq8b",
-      "cq8b",
-      "cgm",
-      "gq8"
-    ],
-    "instrument": "26.12.2-stock",
-    "kld": "q8",
-    "gates": "cgm",
+    "windows": [],
+    "instrument": null,
+    "kld": null,
+    "gates": null,
     "refusals": null,
     "decision_card": null
   },

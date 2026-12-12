@@ -4,7 +4,8 @@
     {
       "key": {
         "model": [
-          "Qwen4-35B-A3B-MLX-Serve-8bit"
+          "Qwen4-35B-A3B-MLX-Serve-8bit",
+          "Qwen4-35B-A3B-8bit"
         ],
         "release": [
           "26.12.2"
@@ -55,13 +56,14 @@
         "nq8b",
         "oq1"
       ],
-      "source": "Nine panels of config q8 (the pack ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit at dd863408, --ctx-size 262144 --kv-quant 8, vision on, the prefix cache at its auto size), on stock 26.12.2 and deep-mountain harness 0015267: ledger rows 28, 30 and 32 in window oq1 (2026-12-08 19:00-20:04, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in nq8b (22:44-00:12; nq8b began 50 s after nq8a ended). No row is flagged and no GPU fault came during any of the three windows. The key names the pack's folder and no launch args; from 2026-12-10 it also names workloads all, the full panel only.",
+      "source": "Nine panels of config q8 (the pack ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit at dd863408, --ctx-size 262144 --kv-quant 8, vision on, the prefix cache at its auto size), on stock 26.12.2 and deep-mountain harness 0015267: ledger rows 28, 30 and 32 in window oq1 (2026-12-08 19:00-20:04, alternated with an oQ6e pack), 34-36 in nq8a and 37-39 in nq8b (22:44-00:12; nq8b began 50 s after nq8a ended). No row is flagged and no GPU fault came during any of the three windows. The key names the pack's folder and no launch args; from 2026-12-10 it also names workloads all, the full panel only. On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
       "confound": null
     },
     {
       "key": {
         "model": [
-          "Qwen4-35B-A3B-MLX-Serve-8bit"
+          "Qwen4-35B-A3B-MLX-Serve-8bit",
+          "Qwen4-35B-A3B-8bit"
         ],
         "release": [
           "26.12.2"
@@ -106,13 +108,14 @@
         "e5q-1",
         "e5q-2"
       ],
-      "source": "bench.py noise over config q8m8pf's own runs, ledger rows 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2",
+      "source": "bench.py noise over config q8m8pf's own runs, ledger rows 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2. On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
       "confound": null
     },
     {
       "key": {
         "model": [
-          "Qwen4-35B-A3B-MLX-Serve-8bit"
+          "Qwen4-35B-A3B-MLX-Serve-8bit",
+          "Qwen4-35B-A3B-8bit"
         ],
         "release": [
           "26.12.2"
@@ -157,7 +160,7 @@
         "e5q-1",
         "e5q-2"
       ],
-      "source": "bench.py noise over config q8m8c4pf's own runs, ledger rows 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2",
+      "source": "bench.py noise over config q8m8c4pf's own runs, ledger rows 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2. On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
       "confound": null
     },
     {

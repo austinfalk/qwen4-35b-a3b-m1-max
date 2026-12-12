@@ -78,20 +78,59 @@ class Recipe(unittest.TestCase):
             with self.subTest(config=f.name):
                 self.assertEqual(b.check_config(f), [])
 
-    def test_base_runs_the_pinned_stock_build(self):
-        """The production binary is where deep-mountain/bench/build.sh puts the stock build of the recipe's tag."""
-        self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{RECIPE['engine']['tag'][1:]}-stock/mlx-serve")
-        self.assertEqual(RECIPE["engine"]["patches"], [])
+    def test_base_runs_the_pinned_patched_build(self):
+        """The bench's base is the binary deep-mountain/bench/build.sh writes for this engine pin under this repo's
+        patches, which is what production runs.
+
+        The build folder's name is the version string build.sh compiles into the binary (-Dversion), so the name is
+        part of the bytes and renaming the folder would build another binary. It has to name the pin: build.sh
+        refuses a production folder whose name does not start with the tag, and the convention adds the commit, so
+        a pin that moves without a rebuild cannot keep pointing at the old binary. The patches are this repo's own,
+        every tracked file in patches/, so a patch file added without a recipe entry fails here, as does a recipe
+        entry for an untracked file that exists on one machine only.
+        """
+        e = RECIPE["engine"]
+        tag = e["tag"][1:] if e["tag"].startswith("v") else e["tag"]
+        build = Path(SETTINGS["bin"]).parent.name
+        # The whole folder name, the patch set's label included, which the pin cannot give. sh_vars reads only
+        # MLX_SERVE_BUILD, which lib.sh derives from pins.sh alone, so this runs where dscl does not and the
+        # darwin-only test_paths_agree_with_lib is not the only thing holding the label.
+        self.assertEqual(build, sh_vars("scripts/lib.sh", "MLX_SERVE_BUILD")["MLX_SERVE_BUILD"],
+                         "bench/settings.json's bin and scripts/lib.sh name different build folders: a build of "
+                         "the same commit under another patch set is a different binary")
+        self.assertTrue(build.startswith(f"{tag}-"),
+                        f"bench/settings.json's bin is in {build}, which build.sh refuses: a production build "
+                        f"folder is named {tag}-SOMETHING, because its name is the version it reports")
+        self.assertEqual(build[len(tag) + 1:].split("-")[0], e["commit"][:8],
+                         f"the build folder {build} does not name the pinned commit {e['commit'][:8]}")
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "patches/"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertTrue(tracked, "production runs the patched build, so the repo tracks the patches it pins")
+        self.assertEqual(sorted(p["path"] for p in e["patches"]), tracked,
+                         "engine.patches and the tracked patches/ files are not the same set")
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,
         its downloads, the release, and the pack, upstream's at its pinned revision, with the manifest that names it
-        and hashes to its pin."""
-        p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "ZIG_VERSION",
-                    "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION", "UPSTREAM_PACK_REPO",
-                    "UPSTREAM_PACK_REVISION", "UPSTREAM_PACK_MANIFEST_SHA256")
+        and hashes to its pin. The folder the bench serves that pack from is checked against the recipe, not the
+        pack pin: since 2026-12-12 the served packs are flat folders directly under the models directory, so the
+        folder no longer carries the Hugging Face repo's name and what ties it to this recipe is the model and the
+        variant it names. The manifest is what says which Hugging Face pack the folder holds.
+
+        The patch set is pinned as one hash over the patch files' bytes in the recipe's order, because the commit
+        alone does not say what was built and a per-file checksum does not say in what order. The build folder's
+        name no longer carries it, so nothing else here would notice a patch edited in place or a list reordered."""
+        p = sh_vars("scripts/pins.sh", "MLX_SERVE_GIT", "MLX_SERVE_TAG", "MLX_SERVE_COMMIT", "MLX_SERVE_PATCHSET",
+                    "ZIG_VERSION", "ZIG_SHA256", "LLAMA_DYLIB_SHA256", "LLM_SOURCE_REPO", "LLM_SOURCE_REVISION",
+                    "UPSTREAM_PACK_REPO", "UPSTREAM_PACK_REVISION", "UPSTREAM_PACK_MANIFEST_SHA256")
         e = RECIPE["engine"]
         self.assertEqual((e["git"], e["tag"], e["commit"]), (p["MLX_SERVE_GIT"], p["MLX_SERVE_TAG"], p["MLX_SERVE_COMMIT"]))
+        joint = hashlib.sha256()
+        for q in e["patches"]:
+            joint.update((REPO / q["path"]).read_bytes())
+        self.assertEqual(joint.hexdigest()[:len(p["MLX_SERVE_PATCHSET"])], p["MLX_SERVE_PATCHSET"],
+                         f"the patch set hashes to {joint.hexdigest()}, not pins.sh's {p['MLX_SERVE_PATCHSET']}: the "
+                         f"patches' bytes or their order changed, so the binary is not the pinned one")
         self.assertEqual(e["deps"]["zig"], {"version": p["ZIG_VERSION"], "sha256": p["ZIG_SHA256"]})
         self.assertEqual(e["deps"]["libllama"]["sha256"], p["LLAMA_DYLIB_SHA256"])
         w = RECIPE["weights"]
@@ -104,15 +143,45 @@ class Recipe(unittest.TestCase):
         source = (REPO / w["source"]["manifest"]).read_text()
         self.assertTrue(source.startswith("# {} at {}: ".format(p["LLM_SOURCE_REPO"], p["LLM_SOURCE_REVISION"])),
                         "config/model-source.sha256 was not written again at the pinned revision")
-        self.assertEqual(Path(SETTINGS["pack"]).name, p["UPSTREAM_PACK_REPO"].split("/")[-1],
-                         "bench/settings.json serves a folder the pack pin does not name")
+        self.assertEqual(Path(SETTINGS["pack"]).name.lower(), f"{RECIPE['model']}-{RECIPE['variant']}",
+                         "bench/settings.json serves a folder that does not name this recipe's model and variant")
 
     def test_the_served_pack_is_in_a_noise_series(self):
         """A row reads the one series whose key holds it, and a series names the pack folders it holds: the folder
-        bench runs serve has to be one of them, or production's rows get no verdict."""
+        bench runs serve is one of them, so the pack is not what puts a row outside every series.
+
+        That is all this checks. It does not mean production's rows get a verdict: a key names the build too, and
+        since 2026-12-12 production runs a build no series here names, so a compare over its rows reads NOISE OUT
+        OF SERIES until a series is measured on that build. What this does catch is a pack folder renamed or
+        repointed without the series being re-keyed, which would put the rows outside on the pack as well."""
         noise = json.loads((REPO / "bench" / "noise.json").read_text())
         folders = {m for e in noise["series"] for m in e["key"]["model"]}
         self.assertIn(Path(SETTINGS["pack"]).name, folders)
+
+    def test_the_corpus_commits_are_explicit(self):
+        """Each corpus names the mlx-serve commit it was generated at, rather than leaving it null.
+
+        corpus.py reads `c or RECIPE["engine"]["commit"]`, so a null commit follows the engine pin. The texts are
+        meant to stay put while the engine moves: the gate prompts, grow and the KLD texts are what every row was
+        measured on, rows record no corpus identity, and upstream's KLD compare refuses two runs whose texts
+        tokenize differently. With a null commit, moving the engine pin would silently regenerate all three. The
+        gate corpus in the results home is 1,559,246 characters, which is what c05df81c generates; b0e52437 gives
+        1,517,166."""
+        for which, spec in SETTINGS["panel"]["corpus"].items():
+            with self.subTest(corpus=which):
+                self.assertRegex(str(spec["commit"]), r"\A[0-9a-f]{40}\Z",
+                                 f"settings.panel.corpus.{which}.commit is {spec['commit']!r}: name the commit the "
+                                 f"corpus was generated at, or it follows the engine pin")
+
+    def test_the_local_conversion_shares_no_folder_name_with_a_series(self):
+        """scripts/convert.sh writes this repo's own conversion to a folder no noise series names. A row reads its
+        series by the pack folder's last path component alone (bench.py's pack_of), so two packs under that one name
+        share a verdict: the conversion would draw figures from windows that served upstream's pack. Since
+        2026-12-12 upstream's pack is served from a flat folder whose name the conversion's used to match."""
+        name = re.search(r"^name=(\S+)$", (REPO / "scripts" / "convert.sh").read_text(), re.M)
+        self.assertIsNotNone(name, "scripts/convert.sh no longer sets the pack folder with a name= line")
+        noise = json.loads((REPO / "bench" / "noise.json").read_text())
+        self.assertNotIn(name.group(1), {m for e in noise["series"] for m in e["key"]["model"]})
 
     def test_watched_revisions_are_the_pins(self):
         """deep-mountain/bench/watch.sh reads the Hugging Face repos to watch from the recipe's weights (the release
@@ -121,11 +190,12 @@ class Recipe(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "lib.sh reads the home folder with dscl")
     def test_paths_agree_with_lib(self):
-        """The production binary and pack (upstream's, in the folder fetch.sh writes), the corpus's
-        source tree, the lock and probe's python (scripts/convert.sh's venv) are the paths lib.sh's scripts use."""
+        """The production binary and pack (the flat folder under lib.sh's models directory that the server finds
+        the pack by), the corpus's source tree, the lock and probe's python (scripts/convert.sh's venv) are the
+        paths lib.sh's scripts use."""
         v = sh_vars("scripts/lib.sh", "MLX_SERVE_BIN", "MLX_SERVE_SRC", "MLX_SERVE_HOME", "MODELS", "GPU_LOCK")
         self.assertEqual(v["MLX_SERVE_BIN"], os.path.expanduser(SETTINGS["bin"]))
-        self.assertEqual(f"{v['MODELS']}/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit", os.path.expanduser(SETTINGS["pack"]))
+        self.assertEqual(f"{v['MODELS']}/Qwen4-35B-A3B-8bit", os.path.expanduser(SETTINGS["pack"]))
         self.assertEqual(v["MLX_SERVE_SRC"], os.path.expanduser(SETTINGS["src"]))
         self.assertEqual(v["GPU_LOCK"], str(b.LOCK))
         self.assertIn("V=$MLX_SERVE_HOME/venv-qwen4-convert\n", (REPO / "scripts" / "convert.sh").read_text())

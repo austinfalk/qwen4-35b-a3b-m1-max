@@ -1,7 +1,7 @@
 #!/bin/sh
 # Convert the release into the 8-bit pack mlx-serve loads, MTP head included:
 #
-#     sh scripts/convert.sh               local/Qwen4-35B-A3B-8bit
+#     sh scripts/convert.sh               local/Qwen4-35B-A3B-8bit-local
 #
 # Skips a pack already converted from the same recipe: the release, the
 # converter's pins and the converter itself. Otherwise it takes the GPU lock
@@ -17,7 +17,12 @@ need_user
 check_user
 
 [ $# -eq 0 ] || die "usage: sh scripts/convert.sh"
-name=Qwen4-35B-A3B-8bit
+# The pack folder's name, which the bench reads a row's pack from (bench.py's
+# pack_of takes the last path component only). It has to differ from the folder
+# the server serves upstream's pack from, or a row of this conversion would be
+# judged against noise measured on upstream's pack; bench/test_recipe.py keeps
+# the two apart.
+name=Qwen4-35B-A3B-8bit-local
 scripts=$(shasum -a 256 <"$LLM_REPO/scripts/convert.py" | cut -c1-64)
 [ -f "$LLM_SOURCE_DIR/.verified-$LLM_SOURCE_REVISION" ] || die "the release is not downloaded and checked: sh scripts/fetch.sh"
 dst=$MODELS/local/$name

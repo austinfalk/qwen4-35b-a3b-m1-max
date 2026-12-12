@@ -1,8 +1,8 @@
 {
   "model": "qwen4",
   "port": 8002,
-  "bin": "~/.mlx-serve/builds/26.12.2-stock/mlx-serve",
-  "pack": "~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit",
+  "bin": "~/.mlx-serve/builds/main-b0e52437-r7-pmenvladpin/mlx-serve",
+  "pack": "~/.mlx-serve/models/Qwen4-35B-A3B-8bit",
   "src": "~/.mlx-serve/builds/qwen4-src",
   "reference": "~/.mlx-serve/reference/Qwen--Qwen4-35B-A3B@c93e56b8",
   "reference_stream": true,
@@ -72,7 +72,7 @@
     "corpus": {
       "gate": {
         "from": "src",
-        "commit": null,
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
         "files": [
           "README.md",
           "docs/cli.md",
@@ -88,10 +88,10 @@
         ]
       },
       "grow": {
-        "commit": null
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d"
       },
       "kld": {
-        "commit": null,
+        "commit": "c05df81c58d671a718e067b63ebba7e2d2f86f6d",
         "patches": null
       }
     }

@@ -9,9 +9,12 @@ evidence behind them.
 The three repos below build toward one
 [mlx-serve](https://github.com/ddalcu/mlx-serve) process that serves Qwen's
 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) and Inkling 2
-Mini. Each request's `model` field picks the model, and one model is
-resident at a time. pi is the primary client. It reaches the server's
-OpenAI-compatible API over Tailscale with an API key.
+Mini. Each request's `model` field picks the pack, and one pack is resident
+at a time. `--max-resident-models 3` is a ceiling, not a promise: what the
+server actually keeps depends on the packs' sizes against its resident
+memory budget, and two packs of this one's size do not both fit. pi is the
+primary client. It reaches the server's OpenAI-compatible API over
+Tailscale with an API key.
 
 | Repo | Role |
 |---|---|
@@ -48,29 +51,42 @@ setup's noise. The bench judges nothing on noise from fewer than 2 windows.
 
 [`recipe.json`](recipe.json) pins the engine, the weights and the launch:
 
-- The engine: mlx-serve v26.12.2 at `c05df81c`, with no patches.
+- The engine: mlx-serve at `b0e52437` on `main`, under the five patches in
+  [`patches/`](patches), applied in the order the recipe lists them. No tag
+  names that commit. The sibling Inkling repo pins the same commit and the
+  same patch bytes, because one process serves both models' packs.
 - The pack: ddalcu's [8-bit MLX pack](https://huggingface.co/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit)
-  at `dd863408`, about 61 GB.
+  at `dd863408`, 60,839,678,010 bytes in the 25 files of
+  `config/model-pack.sha256`, 56.7 GiB. The server serves it from
+  `~/.mlx-serve/models/Qwen4-35B-A3B-8bit`.
 - The accuracy reference: the BF16 release, `Qwen/Qwen4-35B-A3B` at
   `c93e56b8`.
 - The launch flags: `--ctx-size 262144 --kv-quant 8 --prefix-cache-mem 8GB
-  --warmup-full`. mlx-serve drafts with the MTP head by default.
+  --prefill-chunk 4096 --warmup-full --max-resident-models 3`. mlx-serve
+  drafts with the MTP head by default, and 3 is its own default for
+  resident models, written out so the launch names it.
 
 Every bench row records `launch_sha256`, the recipe's hash of its
 `engine`, `weights` and `launch`. `bench/noise.json` holds this model's
 noise, and [`bench/README.md`](bench/README.md) says how it was measured.
-The recipe's `evidence` names the windows behind it.
 
-The recipe has not qualified yet. Every row since row 68 carries its
-`launch_sha256`, but that names the recipe a row ran under, not the row's
-own launch: no full-panel row has run this launch, and only rows 69, 70,
-73, 75 and 76 ran it at all (prefill and follow-ups). `needs.measured`
-says which gates have not run at this launch. The full panel's noise was measured with the prefix cache at
-its auto size, not at 8 GB. Prefill and follow-ups at this exact launch
-have a series of their own (`q8m8pf`), as do the other arms of the
-2026-12-09 decisions but two: the plain pack on r6 at the shared launch (4
-clean runs of the 5 a series needs, a fifth queued) and alone on r6 (3).
-[`bench/README.md`](bench/README.md) lists them.
+The recipe has not qualified yet, and this engine and launch are new here:
+no row in this repo's ledger has run them, so nothing carries this
+`launch_sha256` yet. The recipe's `evidence` still names the windows and
+the instrument build of the previous engine, so it is not this launch's
+evidence; it moves when the install lands. Two things that were measured
+are deliberately not carried over:
+
+- `needs` is null. Its memory figure was measured at the previous launch,
+  at the server's own prefill chunk of 1024 and with only this pack
+  resident, so it is not what this launch takes; no measurement of this
+  launch's peak exists yet. The pack's disk need did not change and is in
+  the bullet above.
+- Every series in `bench/noise.json` names an older build, so a row at
+  this launch lies outside all of them and a compare over it reads `NOISE
+  OUT OF SERIES` until a series is measured on this build.
+  [`bench/README.md`](bench/README.md) lists the series and says what each
+  one holds.
 
 ## Pending decisions
 
@@ -87,6 +103,12 @@ existing clone. Run each command from this repo's top level.
 
 1. Download the pack and check each file against its manifest:
    `sh scripts/fetch.sh ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit dd863408fa326a58cb2ee17611d85a2a25a81aac config/model-pack.sha256`
+   It lands the repo at `~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`;
+   move that folder to `~/.mlx-serve/models/Qwen4-35B-A3B-8bit`, which is
+   where the server serves it from. A pack the server serves is a folder
+   directly under `~/.mlx-serve/models`, and the engine lists and logs it
+   by that folder's name. Under `serve/` a request names the id in
+   `serve.json`, which points at the folder.
 2. Build the engine the recipe pins: `sh deep-mountain/bench/build.sh`
 3. Check the recipe: `python3 deep-mountain/scripts/check-recipe.py`
 4. Check the bench settings, the noise and the configs:
