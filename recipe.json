@@ -74,17 +74,10 @@
   },
   "evidence": {
     "release": null,
-    "windows": [
-      "oq1",
-      "nq8a",
-      "nq8b",
-      "cq8b",
-      "cgm",
-      "gq8"
-    ],
-    "instrument": "26.12.2-stock",
-    "kld": "q8",
-    "gates": "cgm",
+    "windows": [],
+    "instrument": null,
+    "kld": null,
+    "gates": null,
     "refusals": null,
     "decision_card": null
   },

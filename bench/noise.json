@@ -108,7 +108,7 @@
         "e5q-1",
         "e5q-2"
       ],
-      "source": "bench.py noise over config q8m8pf's own runs, ledger rows 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2 On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
+      "source": "bench.py noise over config q8m8pf's own runs, ledger rows 69, 70, 73 in window e5q-1; 75, 76 in window e5q-2. On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
       "confound": null
     },
     {
@@ -160,7 +160,7 @@
         "e5q-1",
         "e5q-2"
       ],
-      "source": "bench.py noise over config q8m8c4pf's own runs, ledger rows 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2 On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
+      "source": "bench.py noise over config q8m8c4pf's own runs, ledger rows 68, 71, 72 in window e5q-1; 74, 77 in window e5q-2. On 2026-12-12 the served packs moved to flat folders directly under the models directory and this pack's folder was renamed from `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` to `Qwen4-35B-A3B-8bit`; the key names both, so these measured figures carry over and the rows above, taken under the old name, stay inside the series. The pack's bytes did not change: a per-file manifest of the folder (each entry's path, size and type) taken before and after the rename holds the same 26 entries, the 25 files of config/model-pack.sha256 and fetch.sh's .verified stamp.",
       "confound": null
     },
     {

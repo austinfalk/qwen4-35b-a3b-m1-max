@@ -9,9 +9,12 @@ evidence behind them.
 The three repos below build toward one
 [mlx-serve](https://github.com/ddalcu/mlx-serve) process that serves Qwen's
 [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) and Inkling 2
-Mini. Each request's `model` field picks the pack, and the launch keeps up
-to three packs resident. pi is the primary client. It reaches the server's
-OpenAI-compatible API over Tailscale with an API key.
+Mini. Each request's `model` field picks the pack, and one pack is resident
+at a time. `--max-resident-models 3` is a ceiling, not a promise: what the
+server actually keeps depends on the packs' sizes against its resident
+memory budget, and two packs of this one's size do not both fit. pi is the
+primary client. It reaches the server's OpenAI-compatible API over
+Tailscale with an API key.
 
 | Repo | Role |
 |---|---|
@@ -103,7 +106,9 @@ existing clone. Run each command from this repo's top level.
    It lands the repo at `~/.mlx-serve/models/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`;
    move that folder to `~/.mlx-serve/models/Qwen4-35B-A3B-8bit`, which is
    where the server serves it from. A pack the server serves is a folder
-   directly under `~/.mlx-serve/models`, named as requests name it.
+   directly under `~/.mlx-serve/models`, and the engine lists and logs it
+   by that folder's name. Under `serve/` a request names the id in
+   `serve.json`, which points at the folder.
 2. Build the engine the recipe pins: `sh deep-mountain/bench/build.sh`
 3. Check the recipe: `python3 deep-mountain/scripts/check-recipe.py`
 4. Check the bench settings, the noise and the configs:
