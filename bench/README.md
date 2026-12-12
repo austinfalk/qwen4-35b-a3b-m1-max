@@ -83,7 +83,11 @@ rows over five launches, all with no environment set. With `workloads:
 all` it matches 15 (rows 28, 30, 32, 34-39, 47, 52, 61, 63, 65 and 67)
 over two launches, 14 of them at the plain launch, `--ctx-size 262144
 --kv-quant 8`.
-A re-measure waits until production's launch is settled. The caveats
+A re-measure waits until production's launch is settled. On 2026-12-12
+production moved to the build `main-b0e52437-r7-pmenvladpin`, and every
+series here names an older build, so a row at production's launch now lies
+outside all of them and a compare over it reads `NOISE OUT OF SERIES`
+until a series is measured on this build. The caveats
 below take up what leaving the launch out costs. The series replaced
 window w1b's series (26.12.1, the older pack folder, a download beside its
 runs), which judged nothing. The runs an arm that resolve 3% at this
@@ -134,11 +138,10 @@ range is about 0.7 to 1.9 times the figure. Notes:
   oq1 against nq8a, nq8b or both reads `CONFIRM` on a `think_tot` loss of
   6.2% (ratio 0.957-0.958, bar 4.2-4.9%), the earliest window reasoning faster.
 - Only this pack folder is in the series, under either of its two names,
-  and `bench/configs/control.json` now serves it, so production's rows are
-  judged. Rows of the repo's own conversion (`Qwen4-35B-A3B-8bit-local`,
-  renamed on 2026-12-12 so it no longer shares a folder name with
-  upstream's pack, which would have lent it these figures unmeasured), the
-  uncensored pack, the oQ6e pack and
+  and `bench/configs/control.json` now serves it. Rows of the repo's own
+  conversion (`Qwen4-35B-A3B-8bit-local`, renamed on 2026-12-12 so it no
+  longer shares a folder name with upstream's pack, which would have lent
+  it these figures unmeasured), the uncensored pack, the oQ6e pack and
   the Spellbreaker pack get no verdict from it. The Spellbreaker pack at
   shared launch S has a series of its own (see the last section). Judging
   another pack means adding its folder to this key, which lends it these
@@ -169,7 +172,9 @@ qmem, cq8, cq8b and mp1 (2026-12-08 and 09: configs `m-*`, `t-*` and
 Shared launch S is one mlx-serve process for every model:
 `--ctx-size 262144 --kv-quant 8 --max-resident-models 3 --model-dir
 ~/.mlx-serve/models --prefill-chunk 4096 --prefix-cache-mem 8GB
---warmup-full`. r6 is the build `26.12.2-inkling2-m1-f41f9a73`.
+--warmup-full`. From 2026-12-12 `recipe.json`'s launch is S, bar
+`--model-dir`, which a recipe never writes and `serve/` adds. r6 is the
+build `26.12.2-inkling2-m1-f41f9a73`.
 
 | Config | What it serves |
 |---|---|

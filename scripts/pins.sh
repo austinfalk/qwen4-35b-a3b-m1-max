@@ -5,19 +5,24 @@
 # scripts/hf-manifest.py, and run scripts/fetch.sh.
 
 # --- mlx-serve ----------------------------------------------------------------
-# Upstream's source at this tag, built the way upstream's release workflow
-# builds it, with no patches. The commit is checked after the fetch, so a moved
-# tag fails the build instead of building something else.
+# Upstream's source at this commit, built the way upstream's release workflow
+# builds it, under recipe.json's five patches: production runs the patched
+# build, and the sibling inkling-2-mini-m1-max repo pins the same commit and
+# the same patch bytes, so one process serves both models' packs. No tag names
+# the commit, so the build fetches it by its own name; the commit is checked
+# after the fetch, so a rewritten branch fails the build instead of building
+# something else. MLX_SERVE_TAG is what the recipe's schema calls a tag: the
+# branch the commit is on, and the first part of the build folder's name.
 MLX_SERVE_GIT=https://github.com/ddalcu/mlx-serve.git
-MLX_SERVE_TAG=v26.12.2
-MLX_SERVE_COMMIT=c05df81c58d671a718e067b63ebba7e2d2f86f6d
-# What the tag's build downloads, checked by deep-mountain/bench/build.sh
+MLX_SERVE_TAG=main
+MLX_SERVE_COMMIT=b0e52437536096902a49df6864194af9d32dd31f
+# What the commit's build downloads, checked by deep-mountain/bench/build.sh
 # through recipe.json's engine.deps, which bench/test_recipe.py ties to these:
 # the Zig that its scripts/fetch-zig.sh pins (ziglang.org's own checksum), and
 # the libllama its scripts/fetch-llama.sh stages from llama.cpp build b12774
 # (hashed after two runs of that script staged the same bytes).
-ZIG_VERSION=0.17.0
-ZIG_SHA256=b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+ZIG_VERSION=0.17.1
+ZIG_SHA256=75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
 LLAMA_DYLIB_SHA256=d9b1148e6b3bd1443353ed735110fca1eb66e0b0bbbabb9fac679f47a7cd24cf
 
 # --- the model ----------------------------------------------------------------

@@ -78,10 +78,30 @@ class Recipe(unittest.TestCase):
             with self.subTest(config=f.name):
                 self.assertEqual(b.check_config(f), [])
 
-    def test_base_runs_the_pinned_stock_build(self):
-        """The production binary is where deep-mountain/bench/build.sh puts the stock build of the recipe's tag."""
-        self.assertEqual(SETTINGS["bin"], f"~/.mlx-serve/builds/{RECIPE['engine']['tag'][1:]}-stock/mlx-serve")
-        self.assertEqual(RECIPE["engine"]["patches"], [])
+    def test_base_runs_the_pinned_patched_build(self):
+        """The bench's base is the binary deep-mountain/bench/build.sh writes for this engine pin under this repo's
+        patches, which is what production runs.
+
+        The build folder's name is the version string build.sh compiles into the binary (-Dversion), so the name is
+        part of the bytes and renaming the folder would build another binary. It has to name the pin: build.sh
+        refuses a production folder whose name does not start with the tag, and the convention adds the commit, so
+        a pin that moves without a rebuild cannot keep pointing at the old binary. The patches are this repo's own,
+        every tracked file in patches/, so a patch file added without a recipe entry fails here, as does a recipe
+        entry for an untracked file that exists on one machine only.
+        """
+        e = RECIPE["engine"]
+        tag = e["tag"][1:] if e["tag"].startswith("v") else e["tag"]
+        build = Path(SETTINGS["bin"]).parent.name
+        self.assertTrue(build.startswith(f"{tag}-"),
+                        f"bench/settings.json's bin is in {build}, which build.sh refuses: a production build "
+                        f"folder is named {tag}-SOMETHING, because its name is the version it reports")
+        self.assertEqual(build[len(tag) + 1:].split("-")[0], e["commit"][:8],
+                         f"the build folder {build} does not name the pinned commit {e['commit'][:8]}")
+        tracked = subprocess.run(["git", "-C", str(REPO), "ls-files", "patches/"], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertTrue(tracked, "production runs the patched build, so the repo tracks the patches it pins")
+        self.assertEqual(sorted(p["path"] for p in e["patches"]), tracked,
+                         "engine.patches and the tracked patches/ files are not the same set")
 
     def test_recipe_agrees_with_the_pins(self):
         """Every pin the recipe carries is scripts/pins.sh's: the engine, whose commit the corpus and the build read,

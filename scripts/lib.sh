@@ -33,15 +33,20 @@ HF_TOKEN_FILE=$LLM_HOME/.cache/huggingface/token
 # shellcheck source=scripts/pins.sh
 . "$LLM_REPO/scripts/pins.sh"
 
-# mlx-serve, stock: the pinned tag with no patches, in a folder of its own
-# beside the sibling repo's builds.
+# mlx-serve as production serves it: the pinned commit under recipe.json's
+# patches, in a folder of its own beside the sibling repo's builds. The folder
+# name is the version string deep-mountain/bench/build.sh compiles in
+# (-Dversion), so it is part of the binary's bytes and renaming the folder
+# would build another binary. It names the pin (the branch and the commit's
+# first eight digits) and r7-pmenvladpin, this patch set.
 MLX_SERVE_HOME=$LLM_HOME/.mlx-serve/builds
-MLX_SERVE_BUILD=${MLX_SERVE_TAG#v}-stock
+MLX_SERVE_BUILD=${MLX_SERVE_TAG#v}-$(printf %.8s "$MLX_SERVE_COMMIT")-r7-pmenvladpin
 MLX_SERVE_BIN=$MLX_SERVE_HOME/$MLX_SERVE_BUILD/mlx-serve
 # The source tree deep-mountain/bench/build.sh builds it in, this repo's own.
 MLX_SERVE_SRC=$MLX_SERVE_HOME/qwen4-src
-# The release as downloaded. Every pinned Hugging Face repo lands in
-# MODELS/OWNER/NAME, where mlx-serve finds it by name.
+# The models directory. The packs the server serves are folders directly under
+# it, one a pack, which mlx-serve finds by folder name; fetch.sh lands a pinned
+# Hugging Face repo it downloads at MODELS/OWNER/NAME.
 MODELS=$LLM_HOME/.mlx-serve/models
 LLM_SOURCE_DIR=$MODELS/$LLM_SOURCE_REPO
 

@@ -82,9 +82,10 @@ without drafting (guess). Upstream measured 118-127 tok/s on an M5 Ultra.
 ## Speculative decoding
 
 **MTP.** The checkpoint ships one MTP layer, "trained with multi-steps".
-mlx-serve v26.12.2 drafts with it by default on Metal (`--no-mtp` turns it
-off; `src/main.zig` and `mtpAllowedByDefault` in
-`src/host/api/request_options.zig`). A draft reads 0.62 GB: the layer's own
+mlx-serve drafts with it by default on Metal (`--no-mtp` turns it off;
+`src/main.zig` and `mtpAllowedByDefault` in
+`src/host/api/request_options.zig`, read in v26.12.2 and still there at the
+pinned `b0e52437`). A draft reads 0.62 GB: the layer's own
 0.08 GB and the full LM head, 0.54 GB, which the head shares with the model
 and reads whole to project one row. A verify of `d` drafts reads the dense
 weights once and the union of the experts the `d + 1` rows route to. The
@@ -150,9 +151,10 @@ the context. They pay where text repeats, as in whole-file edits.
 | 8 | 4.0 | 131 tok/s |
 
 Whether n-gram drafts and MTP run together on Qwen4 in v26.12.1 or v26.12.2 is
-not yet checked. A DFlash2 drafter for Qwen4-35B-A3B exists as a GGUF
-(dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF, `dflash2/`); the Qwen4 plugin of
-v26.12.1 and v26.12.2 names DFlash only in comments, so it is a later candidate.
+not yet checked, and neither is it at the pinned `b0e52437`. A DFlash2 drafter
+for Qwen4-35B-A3B exists as a GGUF (dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF,
+`dflash2/`); the Qwen4 plugin of v26.12.1 and v26.12.2 names DFlash only in
+comments, so it is a later candidate.
 
 **Several streams.** Dense weights are read once a step for all streams, so
 the ceiling grows with concurrency: 151 tok/s in all at 2 streams and 207 at
